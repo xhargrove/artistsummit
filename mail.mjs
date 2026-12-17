@@ -1,0 +1,343 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const RETRY_LIMIT = 3;
+const PREFERENCES = new Set(["tickets", "updates"]);
+
+export const samples = {
+  confirmationTickets: {
+    subject: "You’re on the Artist Summit ticket list",
+    text: [
+      "Artist Summit is January 15–17, 2027 in metro Atlanta.",
+      "You’re signed up for ticket alerts. This does not reserve a ticket.",
+      "No price or on-sale time is included because those details are not confirmed.",
+      "",
+      "Unsubscribe from ticket alerts:",
+      "{{unsubscribe}}",
+    ].join("\n"),
+  },
+  confirmationUpdates: {
+    subject: "You’re signed up for Artist Summit updates",
+    text: [
+      "Artist Summit is January 15–17, 2027 in metro Atlanta.",
+      "You’re signed up for event updates about the schedule, speakers and showcase.",
+      "",
+      "Unsubscribe from event updates:",
+      "{{unsubscribe}}",
+    ].join("\n"),
+  },
+  ticketLaunch: {
+    subject: "Artist Summit ticket alert",
+    text: [
+      "You asked for an email when Artist Summit tickets go on sale.",
+      "This message does not reserve a ticket.",
+      "No price or on-sale time is included because those details are not confirmed.",
+      "Artist Summit is January 15–17, 2027 in metro Atlanta.",
+      "",
+      "Unsubscribe from ticket alerts:",
+      "{{unsubscribe}}",
+    ].join("\n"),
+  },
+  venueUpdate: {
+    subject: "Artist Summit schedule update",
+    text: [
+      "Friday, January 15, 2027: Josephine Lounge, 3277 Buford Highway NE, Brookhaven, GA 30329. Time to be announced.",
+      "Saturday, January 16, 2027: panels at Ours Studios, 5311 Dividend Dr, Decatur, GA 30035, 1 PM–6 PM ET.",
+      "Sunday, January 17, 2027: special event. Venue and time to be announced.",
+      "Artist Showcase with Coalition DJs: Smith’s Olde Bar, 1578 Piedmont Ave NE, Atlanta, GA 30324. Date and time to be announced. This showcase is separate from Sunday.",
+      "",
+      "Unsubscribe from event updates:",
+      "{{unsubscribe}}",
+    ].join("\n"),
+  },
+};
+
+export function createMailProvider({ mode = "dry_run", send } = {}) {
+  if (mode === "dry_run") {
+    return {
+      mode,
+      async send() {
+        return { ok: true, dryRun: true };
+      },
+    };
+  }
+  if (mode !== "live" || typeof send !== "function") {
+    throw new Error("Live email needs a sender function and complete sender settings.");
+  }
+  return { mode: "live", send };
+}
+
+export function createLiveSender({ from, replyTo, apiUrl, apiKey, fetchImpl = fetch }) {
+  return async function send(message) {
+    const response = await fetchImpl(apiUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from,
+        replyTo,
+        to: message.to,
+        subject: message.subject,
+        text: message.text,
+        listUnsubscribe: message.listUnsubscribe,
+      }),
+    });
+    if (!response.ok) throw new Error(`sender status ${response.status}`);
+    return { ok: true, dryRun: false };
+  };
+}
+
+export function senderSettings(env = process.env) {
+  return {
+    provider: env.EMAIL_PROVIDER || "dry_run",
+    from: env.EMAIL_FROM || "",
+    replyTo: env.EMAIL_REPLY_TO || "",
+    apiUrl: env.EMAIL_API_URL || "",
+    apiKey: env.EMAIL_API_KEY || "",
+    secret: env.EMAIL_UNSUBSCRIBE_SECRET || "",
+    baseUrl: (env.PUBLIC_BASE_URL || "http://127.0.0.1:8787").replace(/\/$/, ""),
+  };
+}
+
+export function liveSettingsReady(settings) {
+  return Boolean(
+    settings.provider === "live" &&
+      settings.from &&
+      settings.replyTo &&
+      settings.apiUrl &&
+      settings.apiKey &&
+      settings.secret &&
+      settings.baseUrl,
+  );
+}
+
+export function localUnsubscribeSecret(dir) {
+  const file = join(dir, "unsubscribe.key");
+  try {
+    const existing = readFileSync(file, "utf8").trim();
+    if (existing) return existing;
+  } catch {
+    // A local key is created below when the server has no configured secret.
+  }
+  const key = randomBytes(32).toString("base64url");
+  writeFileSync(file, key, { mode: 0o600 });
+  return key;
+}
+
+export function signUnsubscribe(secret, email, preference) {
+  if (!PREFERENCES.has(preference)) return null;
+  const payload = Buffer.from(JSON.stringify({ email, preference })).toString("base64url");
+  const sig = createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+export function readUnsubscribe(secret, token) {
+  if (typeof token !== "string" || !token.includes(".")) return null;
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return null;
+  const expected = createHmac("sha256", secret).update(payload).digest("base64url");
+  const left = Buffer.from(sig);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!PREFERENCES.has(data.preference)) return null;
+    if (typeof data.email !== "string" || !data.email.includes("@")) return null;
+    return { email: data.email, preference: data.preference };
+  } catch {
+    return null;
+  }
+}
+
+export function unsubscribeUrl(baseUrl, secret, email, preference) {
+  const token = signUnsubscribe(secret, email, preference);
+  return `${baseUrl}/api/unsubscribe?token=${encodeURIComponent(token)}`;
+}
+
+function fill(text, url) {
+  return text.replaceAll("{{unsubscribe}}", url);
+}
+
+export function enqueue(db, message) {
+  const existing = db.prepare("SELECT id FROM outbox WHERE dedupe_key = ?").get(message.dedupeKey);
+  if (existing) return { id: existing.id, duplicate: true };
+  const result = db
+    .prepare(
+      `INSERT INTO outbox(dedupe_key,email,preference,kind,subject,body,status)
+       VALUES(?,?,?,?,?,?,'queued')`,
+    )
+    .run(
+      message.dedupeKey,
+      message.email,
+      message.preference,
+      message.kind,
+      message.subject,
+      message.body,
+    );
+  return { id: Number(result.lastInsertRowid), duplicate: false };
+}
+
+function queuePreference(db, row, preference, sample, secret, baseUrl, dedupeKey) {
+  if (row[preference] !== 1 || row[`${preference}_suppressed_at`]) return null;
+  const url = unsubscribeUrl(baseUrl, secret, row.email, preference);
+  return enqueue(db, {
+    dedupeKey,
+    email: row.email,
+    preference,
+    kind: sample.kind,
+    subject: sample.subject,
+    body: fill(sample.text, url),
+  });
+}
+
+export function queueConfirmation(db, data, { secret, baseUrl }) {
+  const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
+  const row = db.prepare("SELECT * FROM signups WHERE email = ?").get(email);
+  if (!row) return [];
+  const queued = [];
+  const tickets = queuePreference(
+    db,
+    row,
+    "tickets",
+    { ...samples.confirmationTickets, kind: "confirmation" },
+    secret,
+    baseUrl,
+    `confirmation:tickets:${email}:${row.tickets_consent_at}`,
+  );
+  const updates = queuePreference(
+    db,
+    row,
+    "updates",
+    { ...samples.confirmationUpdates, kind: "confirmation" },
+    secret,
+    baseUrl,
+    `confirmation:updates:${email}:${row.updates_consent_at}`,
+  );
+  if (tickets) queued.push(tickets);
+  if (updates) queued.push(updates);
+  return queued;
+}
+
+function queueAudience(db, preference, sample, campaign, secret, baseUrl) {
+  const rows = db
+    .prepare(
+      `SELECT * FROM signups WHERE ${preference} = 1 AND ${preference}_suppressed_at IS NULL`,
+    )
+    .all();
+  let queued = 0;
+  let duplicates = 0;
+  for (const row of rows) {
+    const result = queuePreference(
+      db,
+      row,
+      preference,
+      sample,
+      secret,
+      baseUrl,
+      `${sample.kind}:${campaign}:${row.email}`,
+    );
+    if (!result) continue;
+    if (result.duplicate) duplicates += 1;
+    else queued += 1;
+  }
+  return { queued, duplicates };
+}
+
+export function queueTicketLaunch(db, campaign, mail) {
+  return queueAudience(
+    db,
+    "tickets",
+    { ...samples.ticketLaunch, kind: "ticket_launch" },
+    campaign,
+    mail.secret,
+    mail.baseUrl,
+  );
+}
+
+export function queueVenueUpdate(db, campaign, mail) {
+  return queueAudience(
+    db,
+    "updates",
+    { ...samples.venueUpdate, kind: "venue_update" },
+    campaign,
+    mail.secret,
+    mail.baseUrl,
+  );
+}
+
+export function suppress(db, email, preference) {
+  if (!PREFERENCES.has(preference)) return false;
+  const column = preference === "tickets" ? "tickets" : "updates";
+  const row = db.prepare(`SELECT ${column} AS flag FROM signups WHERE email = ?`).get(email);
+  if (!row) return false;
+  if (row.flag !== 1) return true;
+  const now = new Date().toISOString();
+  db.prepare(`UPDATE signups SET ${column} = 0, ${column}_suppressed_at = ? WHERE email = ?`).run(now, email);
+  return true;
+}
+
+export async function deliverOutbox(db, provider, options = {}) {
+  const retryLimit = options.retryLimit ?? RETRY_LIMIT;
+  const rows = db
+    .prepare("SELECT * FROM outbox WHERE status = 'queued' AND attempts < ? ORDER BY id")
+    .all(retryLimit);
+  for (const row of rows) {
+    const person = db.prepare("SELECT * FROM signups WHERE email = ?").get(row.email);
+    const active = person && person[row.preference] === 1 && !person[`${row.preference}_suppressed_at`];
+    const now = new Date().toISOString();
+    if (!active) {
+      db.prepare("UPDATE outbox SET status = 'suppressed', attempts = attempts + 1, updated_at = ? WHERE id = ?").run(now, row.id);
+      continue;
+    }
+    try {
+      const result = await provider.send({
+        to: row.email,
+        subject: row.subject,
+        text: row.body,
+        preference: row.preference,
+        listUnsubscribe:
+          options.secret && options.baseUrl
+            ? unsubscribeUrl(options.baseUrl, options.secret, row.email, row.preference)
+            : undefined,
+      });
+      db.prepare("UPDATE outbox SET status = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?").run(
+        result?.dryRun ? "dry_run" : "sent",
+        now,
+        row.id,
+      );
+    } catch (error) {
+      const attempts = row.attempts + 1;
+      db.prepare(
+        "UPDATE outbox SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE id = ?",
+      ).run(
+        attempts >= retryLimit ? "failed" : "queued",
+        attempts,
+        String(error?.message || "send failed").slice(0, 180),
+        now,
+        row.id,
+      );
+    }
+  }
+}
+
+export function unsubscribePage(preference, ok) {
+  const label = preference === "tickets" ? "ticket alerts" : "event updates";
+  const message = ok
+    ? `${label[0].toUpperCase()}${label.slice(1)} are turned off. Other message types you requested are unchanged.`
+    : "This unsubscribe link is not valid.";
+  return `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${ok ? "Unsubscribed" : "Unsubscribe link"} · Artist Summit</title>
+<body style="margin:0;background:#090909;color:#faf9f3;font:18px Arial,sans-serif">
+<main style="max-width:36rem;margin:0 auto;padding:48px 24px">
+<h1 style="font-size:40px;line-height:1">Artist Summit</h1>
+<p role="status">${message}</p>
+</main>
+</body>
+</html>`;
+}

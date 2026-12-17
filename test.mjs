@@ -1,0 +1,500 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { openDB, save } from "./api.mjs";
+import { BODY_LIMIT, createSignupServer } from "./server.mjs";
+import { signWebhook } from "./checkout.mjs";
+import {
+  createLiveSender,
+  createMailProvider,
+  deliverOutbox,
+  queueConfirmation,
+  queueTicketLaunch,
+  queueVenueUpdate,
+  readUnsubscribe,
+  samples,
+  signUnsubscribe,
+  suppress,
+} from "./mail.mjs";
+import {
+  calendarHref,
+  dayCards,
+  events,
+  featuredEvent,
+  fullAddress,
+  hasCalendar,
+  mapUrl,
+  timeLabel,
+  toIcs,
+  venueAnswers,
+} from "./src/events.ts";
+test("reject invalid data and preserve both preferences for a repeat signup", () => {
+  const db = openDB(":memory:");
+  const person = { name: "Demo", email: "Test@example.org" };
+  assert.equal(save(db, person), false);
+  assert.equal(save(db, { ...person, email: "invalid", updates: true }), false);
+  assert.equal(save(db, { ...person, tickets: true }), true);
+  assert.equal(
+    save(db, { ...person, email: "test@example.org", updates: true }),
+    true,
+  );
+  assert.deepEqual(
+    db
+      .prepare("SELECT * FROM signups")
+      .all()
+      .map((r) => [r.email, r.tickets, r.updates]),
+    [["test@example.org", 1, 1]],
+  );
+  db.close();
+});
+
+test("confirmed venues, unknown times, and the Saturday calendar", () => {
+  const addresses = events
+    .filter((event) => event.address)
+    .map((event) => fullAddress(event.address));
+  assert.deepEqual(addresses, [
+    "3277 Buford Highway NE, Brookhaven, GA 30329",
+    "5311 Dividend Dr, Decatur, GA 30035",
+    "1578 Piedmont Ave NE, Atlanta, GA 30324",
+  ]);
+  for (const event of events) {
+    const url = mapUrl(event);
+    if (!event.address) {
+      assert.equal(url, null);
+      continue;
+    }
+    const destination = new URL(url).searchParams.get("destination");
+    assert.equal(destination, fullAddress(event.address));
+  }
+  const byId = Object.fromEntries(events.map((event) => [event.id, event]));
+  assert.equal(timeLabel(byId.friday), "Time to be announced");
+  assert.equal(timeLabel(byId.sunday), "Time and venue to be announced");
+  assert.equal(timeLabel(byId.showcase), "Date and time to be announced");
+  assert.equal(timeLabel(byId["saturday-panels"]), "1 PM – 6 PM ET");
+  assert.deepEqual(
+    events.filter(hasCalendar).map((event) => event.id),
+    ["saturday-panels"],
+  );
+  assert.equal(dayCards().some((event) => event.id === "showcase"), false);
+  assert.equal(featuredEvent()?.id, "showcase");
+  const ics = toIcs(byId["saturday-panels"]);
+  assert.match(ics, /DTSTART:20270116T180000Z/);
+  assert.match(ics, /DTEND:20270116T230000Z/);
+  assert.match(ics, /LOCATION:5311 Dividend Dr\\, Decatur\\, GA 30035/);
+  assert.equal(toIcs(byId.friday), null);
+  assert.equal(toIcs(byId.sunday), null);
+  assert.equal(toIcs(byId.showcase), null);
+  const href = calendarHref(byId["saturday-panels"]);
+  assert.match(decodeURIComponent(href), /DTSTART:20270116T180000Z/);
+  const answers = Object.fromEntries(
+    venueAnswers().map((item) => [item.q, item.a]),
+  );
+  assert.match(answers["When and where is it?"], /Josephine Lounge in Brookhaven/);
+  assert.match(
+    answers["When and where is it?"],
+    /Saturday’s panels run from 1 PM to 6 PM ET at Ours Studios in Decatur/,
+  );
+  assert.match(
+    answers["When and where is it?"],
+    /Sunday’s special event location will be announced/,
+  );
+  assert.equal(
+    answers["Where is the Artist Showcase?"],
+    "Smith’s Olde Bar, 1578 Piedmont Ave NE, Atlanta, GA 30324. The showcase is held in conjunction with Coalition DJs. Date and time to be announced.",
+  );
+});
+
+function post(origin, body, headers = {}) {
+  return fetch(`${origin}/api/signup`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: origin,
+      ...headers,
+    },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+async function withServer(options, fn) {
+  const db = openDB(":memory:");
+  const server = createSignupServer({ db, ...options });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const origin = `http://127.0.0.1:${port}`;
+  try {
+    await fn({ origin, db });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+  }
+}
+
+test("merges simultaneous duplicate signups and records each consent time", async () => {
+  await withServer({}, async ({ origin, db }) => {
+    const email = "Race@example.org";
+    const [tickets, updates] = await Promise.all([
+      post(origin, { name: "Race", email, tickets: true }),
+      post(origin, { name: "Race", email, updates: true }),
+    ]);
+    assert.equal(tickets.status, 200);
+    assert.equal(updates.status, 200);
+    const rows = db.prepare("SELECT * FROM signups").all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].email, "race@example.org");
+    assert.equal(rows[0].tickets, 1);
+    assert.equal(rows[0].updates, 1);
+    assert.match(rows[0].tickets_consent_at, /^\d{4}-\d{2}-\d{2}T/);
+    assert.match(rows[0].updates_consent_at, /^\d{4}-\d{2}-\d{2}T/);
+    const listed = await fetch(`${origin}/api/signups`, { headers: { Origin: origin } });
+    const body = await listed.json();
+    assert.equal(listed.status, 404);
+    assert.equal(JSON.stringify(body).includes("race@example.org"), false);
+  });
+});
+
+test("rejects an oversized body and an invalid email without storing them", async () => {
+  await withServer({}, async ({ origin, db }) => {
+    const oversized = await post(origin, "x".repeat(BODY_LIMIT + 1), {
+      "Content-Type": "application/json",
+    });
+    assert.equal(oversized.status, 413);
+    const invalid = await post(origin, {
+      name: "Demo",
+      email: "not-an-email",
+      updates: true,
+    });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { ok: false });
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM signups").get().n, 0);
+  });
+});
+
+test("rate limit responses stay free of subscriber data", async () => {
+  await withServer({ rateLimitMax: 1, rateLimitWindowMs: 60_000 }, async ({ origin }) => {
+    const first = await post(origin, {
+      name: "Demo",
+      email: "limit@example.org",
+      updates: true,
+    });
+    const second = await post(origin, {
+      name: "Demo",
+      email: "limit@example.org",
+      tickets: true,
+    });
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 429);
+    assert.equal(Number(second.headers.get("retry-after")) > 0, true);
+    assert.equal(JSON.stringify(await second.json()).includes("limit@example.org"), false);
+  });
+});
+
+test("adds consent columns to a database created before them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "artist-summit-"));
+  const path = join(dir, "signups.sqlite");
+  const legacy = new DatabaseSync(path);
+  legacy.exec(
+    "CREATE TABLE signups(email TEXT PRIMARY KEY, name TEXT NOT NULL, tickets INTEGER NOT NULL, updates INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+  );
+  legacy.close();
+  const db = openDB(path);
+  const columns = db
+    .prepare("PRAGMA table_info(signups)")
+    .all()
+    .map((column) => column.name);
+  assert.equal(columns.includes("tickets_consent_at"), true);
+  assert.equal(columns.includes("updates_consent_at"), true);
+  assert.equal(save(db, { name: "Old", email: "old@example.org", tickets: true }), true);
+  const row = db.prepare("SELECT tickets_consent_at, updates_consent_at FROM signups").get();
+  assert.match(row.tickets_consent_at, /^\d{4}/);
+  assert.equal(row.updates_consent_at, null);
+  db.close();
+  rmSync(dir, { recursive: true });
+});
+
+const mail = { secret: "test-secret", baseUrl: "http://127.0.0.1:8787" };
+
+function seed(db, person) {
+  assert.equal(save(db, person), true);
+}
+
+test("ticket launch, venue updates, opt-out and replay stay on the dry-run outbox", async () => {
+  const db = openDB(":memory:");
+  const provider = createMailProvider({ mode: "dry_run" });
+  seed(db, { name: "Ticket Only", email: "tickets@example.org", tickets: true });
+  seed(db, { name: "News Only", email: "news@example.org", updates: true });
+  seed(db, { name: "Both", email: "both@example.org", tickets: true, updates: true });
+  queueConfirmation(db, { email: "tickets@example.org" }, mail);
+  queueConfirmation(db, { email: "news@example.org" }, mail);
+  queueConfirmation(db, { email: "both@example.org" }, mail);
+  await deliverOutbox(db, provider, mail);
+  const confirmations = db.prepare("SELECT email, preference, status FROM outbox WHERE kind = 'confirmation'").all();
+  assert.deepEqual(
+    confirmations.map((row) => [row.email, row.preference, row.status]).sort(),
+    [
+      ["both@example.org", "tickets", "dry_run"],
+      ["both@example.org", "updates", "dry_run"],
+      ["news@example.org", "updates", "dry_run"],
+      ["tickets@example.org", "tickets", "dry_run"],
+    ],
+  );
+  assert.equal(JSON.stringify(samples.ticketLaunch).includes("$"), false);
+  assert.match(samples.venueUpdate.text, /Ours Studios/);
+  assert.match(samples.venueUpdate.text, /separate from Sunday/);
+
+  const launch = queueTicketLaunch(db, "launch-1", mail);
+  assert.equal(launch.queued, 2);
+  await deliverOutbox(db, provider, mail);
+  const launchRows = db.prepare("SELECT email FROM outbox WHERE kind = 'ticket_launch' AND status = 'dry_run'").all();
+  assert.deepEqual(launchRows.map((row) => row.email).sort(), ["both@example.org", "tickets@example.org"]);
+
+  assert.equal(suppress(db, "both@example.org", "updates"), true);
+  const venue = queueVenueUpdate(db, "venues-1", mail);
+  assert.equal(venue.queued, 1);
+  await deliverOutbox(db, provider, mail);
+  const venueRows = db.prepare("SELECT email, status FROM outbox WHERE kind = 'venue_update'").all();
+  assert.equal(venueRows.length, 1);
+  assert.equal(venueRows[0].email, "news@example.org");
+  assert.equal(venueRows[0].status, "dry_run");
+
+  const replay = queueVenueUpdate(db, "venues-1", mail);
+  assert.equal(replay.duplicates, 1);
+  assert.equal(replay.queued, 0);
+  await deliverOutbox(db, provider, mail);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'venue_update'").get().n, 1);
+
+  const token = signUnsubscribe(mail.secret, "tickets@example.org", "tickets");
+  assert.deepEqual(readUnsubscribe(mail.secret, token), {
+    email: "tickets@example.org",
+    preference: "tickets",
+  });
+  assert.equal(readUnsubscribe(mail.secret, `${token}x`), null);
+  db.close();
+});
+
+test("a failing sender stops after the retry limit", async () => {
+  const db = openDB(":memory:");
+  seed(db, { name: "Retry", email: "retry@example.org", updates: true });
+  queueVenueUpdate(db, "venues-retry", { ...mail });
+  const provider = {
+    mode: "live",
+    async send() {
+      throw new Error("mailbox unavailable");
+    },
+  };
+  for (let attempt = 0; attempt < 4; attempt += 1) await deliverOutbox(db, provider, mail);
+  const row = db.prepare("SELECT status, attempts FROM outbox").get();
+  assert.equal(row.status, "failed");
+  assert.equal(row.attempts, 3);
+  db.close();
+});
+
+test("signup queues a dry-run confirmation and unsubscribe turns off one preference", async () => {
+  const provider = createMailProvider({ mode: "dry_run" });
+  const calls = [];
+  const live = createLiveSender({
+    from: "summit@example.org",
+    replyTo: "summit@example.org",
+    apiUrl: "https://mail.example.org/send",
+    apiKey: "test-key",
+    fetchImpl: async (url, options) => {
+      calls.push({ url, authorization: options.headers.Authorization });
+      return { ok: true };
+    },
+  });
+  await live({ to: "sample@example.org", subject: "Sample", text: "Sample" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://mail.example.org/send");
+  assert.equal(calls[0].authorization, "Bearer test-key");
+
+  await withServer({ mail: { ...mail, provider } }, async ({ origin, db }) => {
+    const saved = await post(origin, {
+      name: "Phase Four",
+      email: "phase4@example.org",
+      tickets: true,
+    });
+    assert.equal(saved.status, 200);
+    const note = db.prepare("SELECT preference, status, body FROM outbox").get();
+    assert.equal(note.preference, "tickets");
+    assert.equal(note.status, "dry_run");
+    assert.match(note.body, /does not reserve a ticket/);
+    const link = note.body.split("\n").find((line) => line.startsWith("http"));
+    const token = new URL(link).searchParams.get("token");
+    const page = await fetch(`${origin}/api/unsubscribe?token=${encodeURIComponent(token)}`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Ticket alerts are turned off/);
+    const row = db.prepare("SELECT tickets, updates, tickets_suppressed_at FROM signups").get();
+    assert.equal(row.tickets, 0);
+    assert.equal(row.updates, 0);
+    assert.ok(row.tickets_suppressed_at);
+    const again = queueTicketLaunch(db, "after-opt-out", mail);
+    assert.equal(again.queued, 0);
+  });
+});
+
+const fixturePass = {
+  id: "fixture-pass",
+  name: "Test admission",
+  currency: "usd",
+  unitAmount: 100,
+  capacity: 2,
+};
+const payments = { secret: "pay-test-secret", baseUrl: "http://127.0.0.1:9" };
+
+function webhook(origin, event, secret = payments.secret) {
+  const raw = JSON.stringify(event);
+  return fetch(`${origin}/api/webhooks/payments`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Artist-Summit-Signature": signWebhook(secret, raw),
+    },
+    body: raw,
+  });
+}
+
+test("checkout stays in waitlist mode until a catalog is configured", async () => {
+  await withServer({}, async ({ origin }) => {
+    const offers = await fetch(`${origin}/api/offers`);
+    assert.deepEqual(await offers.json(), { checkout: false, passes: [] });
+    const closed = await fetch(`${origin}/api/checkout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ passId: "fixture-pass", unitAmount: 1 }),
+    });
+    assert.equal(closed.status, 404);
+  });
+});
+
+test("repeated callbacks, abandonment, cancellation, refunds, and the last ticket", async () => {
+  const catalog = [{ ...fixturePass, capacity: 1 }];
+  await withServer(
+    { checkout: { catalog, secret: payments.secret, baseUrl: "http://127.0.0.1:9" } },
+    async ({ origin, db }) => {
+      const started = await fetch(`${origin}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ passId: "fixture-pass", unitAmount: 1 }),
+      });
+      const created = await started.json();
+      assert.equal(started.status, 200);
+      const orderId = created.url.split("/").pop();
+      const stored = db.prepare("SELECT unit_amount, status FROM orders WHERE id = ?").get(orderId);
+      assert.equal(stored.unit_amount, 100);
+      assert.equal(stored.status, "pending");
+      const before = await fetch(`${origin}/tickets/result?order=${orderId}`);
+      assert.match(await before.text(), /does not complete an order/);
+      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId).status, "pending");
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admissions").get().n, 0);
+
+      const event = {
+        id: "evt-pay-1",
+        type: "payment.succeeded",
+        orderId,
+        passId: "fixture-pass",
+        unitAmount: 100,
+        currency: "usd",
+      };
+      const first = await webhook(origin, event);
+      const second = await webhook(origin, event);
+      assert.equal(first.status, 200);
+      assert.equal((await second.json()).duplicate, true);
+      const codes = db.prepare("SELECT code FROM admissions WHERE status = 'active'").all();
+      assert.equal(codes.length, 1);
+
+      const other = await fetch(`${origin}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ passId: "fixture-pass" }),
+      });
+      assert.equal(other.status, 409);
+
+      const abandoned = db.prepare("SELECT id FROM orders WHERE status = 'pending'").get();
+      assert.equal(abandoned, undefined);
+
+      await webhook(origin, {
+        id: "evt-refund-1",
+        type: "payment.refunded",
+        orderId,
+        passId: "fixture-pass",
+        unitAmount: 100,
+        currency: "usd",
+      });
+      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId).status, "refunded");
+      assert.equal(db.prepare("SELECT status FROM admissions WHERE order_id = ?").get(orderId).status, "refunded");
+
+      const again = await fetch(`${origin}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ passId: "fixture-pass" }),
+      });
+      const next = (await again.json()).url.split("/").pop();
+      const cancelled = await fetch(`${origin}/mock-checkout/${next}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+        body: "action=cancel",
+        redirect: "manual",
+      });
+      assert.equal(cancelled.status, 303);
+      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(next).status, "cancelled");
+      const late = await webhook(origin, {
+        id: "evt-late-pay",
+        type: "payment.succeeded",
+        orderId: next,
+        passId: "fixture-pass",
+        unitAmount: 100,
+        currency: "usd",
+      });
+      assert.equal((await late.json()).fulfilled, false);
+      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(next).status, "cancelled");
+
+      const held = await fetch(`${origin}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ passId: "missing-pass" }),
+      });
+      assert.equal(held.status, 400);
+
+      const openA = await fetch(`${origin}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ passId: "fixture-pass" }),
+      });
+      const openB = await fetch(`${origin}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ passId: "fixture-pass" }),
+      });
+      const idA = (await openA.json()).url.split("/").pop();
+      const idB = (await openB.json()).url.split("/").pop();
+      await webhook(origin, {
+        id: "evt-last-a",
+        type: "payment.succeeded",
+        orderId: idA,
+        passId: "fixture-pass",
+        unitAmount: 100,
+        currency: "usd",
+      });
+      const lost = await webhook(origin, {
+        id: "evt-last-b",
+        type: "payment.succeeded",
+        orderId: idB,
+        passId: "fixture-pass",
+        unitAmount: 100,
+        currency: "usd",
+      });
+      assert.equal((await lost.json()).fulfilled, false);
+      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(idB).status, "unfulfilled");
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admissions WHERE status = 'active'").get().n, 1);
+      const unsigned = await fetch(`${origin}/api/webhooks/payments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "evt-forged", type: "payment.succeeded", orderId: idB }),
+      });
+      assert.equal(unsigned.status, 401);
+    },
+  );
+});

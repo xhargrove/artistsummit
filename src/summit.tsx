@@ -1,0 +1,431 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  calendarFilename,
+  calendarHref,
+  dayCards,
+  dayHeading,
+  events,
+  featuredEvent,
+  fullAddress,
+  hasCalendar,
+  mapUrl,
+  timeLabel,
+  venueAnswers,
+  type ProgramEvent,
+} from "./events";
+const sessions = [
+  [
+    "Industry panels",
+    "Hear how DJs, managers and artists decide which records to champion and how to get yours heard.",
+  ],
+  [
+    "Workshops",
+    "Bring a track and work through a release plan, from the first DJ pitch to the follow-up after launch.",
+  ],
+  [
+    "Artist Showcase",
+    "See independent artists perform at Smith’s Olde Bar in conjunction with Coalition DJs. Performance opportunities and submission details will be posted here.",
+  ],
+  [
+    "Networking",
+    "Meet the producers, DJs and creatives behind Atlanta records and find collaborators for your next project.",
+  ],
+];
+function Showcase({ event }: { event: ProgramEvent }) {
+  const address = event.address ? fullAddress(event.address) : "";
+  const directions = mapUrl(event);
+  const calendar = calendarHref(event);
+  return (
+    <div className="showcase">
+      <div>
+        {event.partner && <b>In conjunction with {event.partner}</b>}
+        <h3>{event.title}</h3>
+        {timeLabel(event)}
+      </div>
+      <div>
+        {event.venueName && <strong>{event.venueName}</strong>}
+        {address && <address>{address}</address>}
+        {directions && (
+          <a
+            href={directions}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={
+              "Get directions to " + (event.venueName ?? address)
+            }
+          >
+            Get directions ↗
+          </a>
+        )}
+        {hasCalendar(event) && calendar && (
+          <a
+            className="calendar"
+            href={calendar}
+            download={calendarFilename(event)}
+          >
+            Add to calendar
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+function Logo() {
+  return (
+    <a href="#" className="logo">
+      <img width="42" height="42" src="/favicon.svg" alt="" />
+      ARTIST
+      <br />
+      SUMMIT
+    </a>
+  );
+}
+type Offer = {
+  id: string;
+  name: string;
+  currency: string;
+  unitAmount: number;
+  remaining: number;
+};
+function money(pass: Offer) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: pass.currency.toUpperCase(),
+  }).format(pass.unitAmount / 100);
+}
+export default function Summit({ link }: { link: string }) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const [ticket, setTicket] = useState(false),
+    [status, set] = useState("");
+  const [offers, setOffers] = useState<Offer[] | null>(null);
+  const [buying, setBuying] = useState("");
+  useEffect(() => {
+    let gone = false;
+    fetch("/api/offers")
+      .then((response) => response.json())
+      .then((data) => {
+        if (!gone) setOffers(data?.checkout && Array.isArray(data.passes) ? data.passes : []);
+      })
+      .catch(() => {
+        if (!gone) setOffers([]);
+      });
+    return () => {
+      gone = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (status === "error") alertRef.current?.focus();
+  }, [status]);
+  function open(t = false) {
+    setTicket(t);
+    set("");
+    modal.current?.showModal();
+  }
+  const showcase = featuredEvent(events);
+  const onSale = offers || [];
+  async function checkout(passId: string) {
+    setBuying(passId);
+    try {
+      const response = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passId }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.url) throw Error();
+      window.location.assign(data.url);
+    } catch {
+      setBuying("");
+    }
+  }
+  const buy = onSale.length ? (
+    <a className="btn" href="#tickets">
+      Get tickets <span>↓</span>
+    </a>
+  ) : link ? (
+    <a className="btn" href={link}>
+      Buy tickets ↗
+    </a>
+  ) : (
+    <button onClick={() => open(true)}>
+      Join ticket waitlist <span>↗</span>
+    </button>
+  );
+  return (
+    <>
+      <header>
+        <Logo />
+        <nav>
+          <a href="#about">About</a>
+          <a href="#events">Events</a>
+          <a href="#tickets">Tickets</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <button onClick={() => open()}>
+          Sign up <span>↗</span>
+        </button>
+      </header>
+      <main>
+        <article>
+          <b>
+            <svg
+              width="18"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M12 22S4 14 4 9a8 8 0 1 1 16 0q0 5-8 13Z" />
+              <circle cx="12" cy="9" r="3" />
+            </svg>
+            Atlanta, GA · January 15–17, 2027
+          </b>
+          <h1>
+            ARTIST
+            <br />
+            <em>SUMMIT</em>
+          </h1>
+          <p>
+            Where independent artists, DJs and industry leaders connect to shape
+            the future of music.
+          </p>
+          <div className="actions">
+            {buy}
+            <a className="outline btn" href="#events">
+              View schedule <span>↓</span>
+            </a>
+          </div>
+        </article>
+        <aside aria-hidden="true">
+          {[...sessions, ...sessions, ...sessions].map(([title], i) => (
+            <strong key={i}>✳　{title}</strong>
+          ))}
+        </aside>
+        <section id="about">
+          <b>01 / About</b>
+          <h2>Inside the summit</h2>
+          <p>
+            How do you get a DJ to play your record? What happens after that
+            first spin? Artist Summit brings Atlanta’s music community together
+            to answer questions like these, share new music and make
+            introductions in person.
+          </p>
+        </section>
+        <section id="events">
+          <b>02 / Events</b>
+          <h2>Summit schedule</h2>
+          <div className="days">
+            {dayCards(events).map((event) => {
+              const address = event.address ? fullAddress(event.address) : "";
+              const directions = mapUrl(event);
+              const calendar = calendarHref(event);
+              return (
+                <div key={event.id}>
+                  <b>{event.date ? dayHeading(event.date) : "Date to be announced"}</b>
+                  <h3>{event.title}</h3>
+                  <div>{timeLabel(event)}</div>
+                  {address && directions && (
+                    <>
+                      <address>{address}</address>
+                      <a
+                        href={directions}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={"Get directions to " + address}
+                      >
+                        Get directions ↗
+                      </a>
+                    </>
+                  )}
+                  {hasCalendar(event) && calendar && (
+                    <a
+                      className="calendar"
+                      href={calendar}
+                      download={calendarFilename(event)}
+                    >
+                      Add to calendar
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {showcase && <Showcase event={showcase} />}
+          <h3>Planned sessions</h3>
+          {sessions.map(([q, a]) => (
+            <details key={q}>
+              <summary>{q}</summary>
+              <p>{a}</p>
+            </details>
+          ))}
+          <button onClick={() => open()}>
+            Get event updates <span>↗</span>
+          </button>
+        </section>
+        <section id="tickets">
+          <b>03 / Tickets</b>
+          <h2>{onSale.length || link ? "Get your tickets" : "Ticket waitlist"}</h2>
+          <p>
+            {onSale.length
+              ? "The server checks the pass, price, and how many are left. The waitlist does not reserve a ticket."
+              : link
+                ? "See available passes and pricing at checkout."
+                : "Join the list for an email when tickets go on sale. Joining is free and does not reserve a ticket."}
+          </p>
+          {onSale.length > 0 && (
+            <div className="passes">
+              {onSale.map((pass) => (
+                <div key={pass.id}>
+                  <h3>{pass.name}</h3>
+                  <p>
+                    {money(pass)} · {pass.remaining} remaining
+                  </p>
+                  <button
+                    disabled={pass.remaining < 1 || buying === pass.id}
+                    onClick={() => checkout(pass.id)}
+                  >
+                    {pass.remaining < 1 ? "Sold out" : "Checkout"} <span>↗</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {onSale.length ? (
+            <button onClick={() => open(true)}>
+              Join ticket waitlist <span>↗</span>
+            </button>
+          ) : (
+            buy
+          )}
+        </section>
+        <section id="faq">
+          <b>04 / FAQ</b>
+          <h2>Questions</h2>
+          {[
+            [
+              "Who can attend?",
+              "The summit is for independent artists, DJs, producers, managers and anyone building a career in music.",
+            ],
+            ...venueAnswers().map((item) => [item.q, item.a] as [string, string]),
+            [
+              "How can I perform?",
+              "Showcase submissions are not open yet. Sign up for event news to hear when applications open.",
+            ],
+          ].map(([q, a]) => (
+            <details key={q}>
+              <summary>{q}</summary>
+              <p>{a}</p>
+            </details>
+          ))}
+        </section>
+      </main>
+      <footer>
+        <Logo />
+        <a href="#">Back to top ↑</a>
+      </footer>
+      <dialog ref={modal} aria-labelledby="heading">
+        <button
+          className="close"
+          aria-label="Close"
+          onClick={() => modal.current?.close()}
+        >
+          ×
+        </button>
+        <h2 id="heading">
+          {status === "done"
+            ? "You’re on the list"
+            : ticket
+              ? "Ticket waitlist"
+              : "Event updates"}
+        </h2>
+        {status === "done" ? (
+          <p role="status">
+            {ticket
+              ? "Your ticket alert signup is saved. No ticket has been reserved."
+              : "Your signup for Artist Summit news is saved."}
+          </p>
+        ) : (
+          <form
+            key={String(ticket)}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              set("saving");
+              try {
+                const r = await fetch("/api/signup", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    email: f.get("email"),
+                    name: f.get("name"),
+                    tickets: ticket,
+                    updates: !ticket || f.has("news"),
+                  }),
+                });
+                if (!r.ok || !(await r.json()).ok) throw Error();
+                set("done");
+              } catch {
+                set("error");
+              }
+            }}
+          >
+            <p>
+              {ticket
+                ? "Get an email when tickets go on sale. This does not reserve a ticket."
+                : "Sign up for emails about the schedule, speakers and showcase opportunities."}
+            </p>
+            <p>
+              We store your name, email, and the messages you request. The signup
+              list is not published. Each email includes an unsubscribe link for
+              that type of message.
+            </p>
+            <label>
+              Name
+              <input
+                required
+                name="name"
+                autoComplete="name"
+                pattern=".*\S.*"
+                maxLength={90}
+              />
+            </label>
+            <label>
+              Email address
+              <input
+                required
+                type="email"
+                name="email"
+                pattern=".+@.+\..+"
+                autoComplete="email"
+                maxLength={254}
+              />
+            </label>
+            {ticket && (
+              <label>
+                <input type="checkbox" name="news" /> Also send me event news
+              </label>
+            )}
+            {status === "error" && (
+              <p id="signup-error" ref={alertRef} tabIndex={-1} role="alert">
+                Couldn’t save your signup. Please try again.
+              </p>
+            )}
+            <button
+              disabled={status === "saving"}
+              aria-describedby={status === "error" ? "signup-error" : undefined}
+            >
+              {status === "saving"
+                ? "Saving…"
+                : ticket
+                  ? "Join waitlist"
+                  : "Sign up"}{" "}
+              ↗
+            </button>
+          </form>
+        )}
+      </dialog>
+    </>
+  );
+}
