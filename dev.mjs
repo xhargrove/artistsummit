@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
+import { loadLocalEnv } from "./server.mjs";
 
+loadLocalEnv();
 const env = {
   ...process.env,
   PORT: process.env.PORT || "8787",

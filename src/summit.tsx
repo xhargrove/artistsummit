@@ -73,10 +73,7 @@ function Showcase({ event }: { event: ProgramEvent }) {
 function Logo() {
   return (
     <a href="#" className="logo">
-      <img width="42" height="42" src="/favicon.svg" alt="" />
-      ARTIST
-      <br />
-      SUMMIT
+      <img src="/logo.png" alt="Artist Summit" width="450" height="147" />
     </a>
   );
 }
@@ -96,10 +93,15 @@ function money(pass: Offer) {
 export default function Summit({ link }: { link: string }) {
   const modal = useRef<HTMLDialogElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
-  const [ticket, setTicket] = useState(false),
+  const applyAlertRef = useRef<HTMLParagraphElement>(null);
+  const [mode, setMode] = useState<"updates" | "tickets" | "perform">("updates"),
     [status, set] = useState("");
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [buying, setBuying] = useState("");
+  const [applicationsOpen, setApplicationsOpen] = useState(false);
+  const [applyStatus, setApplyStatus] = useState("");
+  const ticket = mode === "tickets";
+  const perform = mode === "perform";
   useEffect(() => {
     let gone = false;
     fetch("/api/offers")
@@ -110,6 +112,14 @@ export default function Summit({ link }: { link: string }) {
       .catch(() => {
         if (!gone) setOffers([]);
       });
+    fetch("/api/applications")
+      .then((response) => response.json())
+      .then((data) => {
+        if (!gone) setApplicationsOpen(data?.open === true);
+      })
+      .catch(() => {
+        if (!gone) setApplicationsOpen(false);
+      });
     return () => {
       gone = true;
     };
@@ -117,9 +127,13 @@ export default function Summit({ link }: { link: string }) {
   useEffect(() => {
     if (status === "error") alertRef.current?.focus();
   }, [status]);
-  function open(t = false) {
-    setTicket(t);
+  useEffect(() => {
+    if (applyStatus === "error") applyAlertRef.current?.focus();
+  }, [applyStatus]);
+  function open(next: "updates" | "tickets" | "perform" = "updates") {
+    setMode(next);
     set("");
+    setApplyStatus("");
     modal.current?.showModal();
   }
   const showcase = featuredEvent(events);
@@ -148,7 +162,7 @@ export default function Summit({ link }: { link: string }) {
       Buy tickets ↗
     </a>
   ) : (
-    <button onClick={() => open(true)}>
+    <button onClick={() => open("tickets")}>
       Join ticket waitlist <span>↗</span>
     </button>
   );
@@ -193,6 +207,11 @@ export default function Summit({ link }: { link: string }) {
           </p>
           <div className="actions">
             {buy}
+            {applicationsOpen && (
+              <button className="outline" onClick={() => open("perform")}>
+                Artist / DJ signup <span>↗</span>
+              </button>
+            )}
             <a className="outline btn" href="#events">
               View schedule <span>↓</span>
             </a>
@@ -253,6 +272,11 @@ export default function Summit({ link }: { link: string }) {
             })}
           </div>
           {showcase && <Showcase event={showcase} />}
+          {applicationsOpen && (
+            <button onClick={() => open("perform")}>
+              Artist / DJ signup <span>↗</span>
+            </button>
+          )}
           <h3>Planned sessions</h3>
           {sessions.map(([q, a]) => (
             <details key={q}>
@@ -293,7 +317,7 @@ export default function Summit({ link }: { link: string }) {
             </div>
           )}
           {onSale.length ? (
-            <button onClick={() => open(true)}>
+            <button onClick={() => open("tickets")}>
               Join ticket waitlist <span>↗</span>
             </button>
           ) : (
@@ -311,7 +335,9 @@ export default function Summit({ link }: { link: string }) {
             ...venueAnswers().map((item) => [item.q, item.a] as [string, string]),
             [
               "How can I perform?",
-              "Showcase submissions are not open yet. Sign up for event news to hear when applications open.",
+              applicationsOpen
+                ? "Artists and DJs can sign up for the showcase at Smith’s Olde Bar. A signup is not a booking."
+                : "Showcase submissions are not open yet. Sign up for event news to hear when applications open.",
             ],
           ].map(([q, a]) => (
             <details key={q}>
@@ -334,13 +360,139 @@ export default function Summit({ link }: { link: string }) {
           ×
         </button>
         <h2 id="heading">
-          {status === "done"
-            ? "You’re on the list"
-            : ticket
-              ? "Ticket waitlist"
-              : "Event updates"}
+          {perform
+            ? applyStatus === "done"
+              ? "Signup received"
+              : "Artist / DJ signup"
+            : status === "done"
+              ? "You’re on the list"
+              : ticket
+                ? "Ticket waitlist"
+                : "Event updates"}
         </h2>
-        {status === "done" ? (
+        {applicationsOpen && !ticket && status !== "done" && applyStatus !== "done" && (
+          <div className="signup-modes" role="group" aria-label="Signup type">
+            <button
+              type="button"
+              aria-pressed={!perform}
+              onClick={() => {
+                setMode("updates");
+                set("");
+                setApplyStatus("");
+              }}
+            >
+              Event updates
+            </button>
+            <button
+              type="button"
+              aria-pressed={perform}
+              onClick={() => {
+                setMode("perform");
+                set("");
+                setApplyStatus("");
+              }}
+            >
+              Artist or DJ
+            </button>
+          </div>
+        )}
+        {perform ? (
+          applyStatus === "done" ? (
+            <p role="status">
+              Your artist or DJ signup is saved. This is not a booking, and it
+              does not select you to perform.
+            </p>
+          ) : (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                setApplyStatus("saving");
+                try {
+                  const r = await fetch("/api/applications", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      stageName: f.get("stageName"),
+                      email: f.get("email"),
+                      role: f.get("role"),
+                      city: f.get("city"),
+                      streamingUrl: f.get("streamingUrl"),
+                      epkUrl: f.get("epkUrl"),
+                      consent: f.has("consent"),
+                    }),
+                  });
+                  if (!r.ok || !(await r.json()).ok) throw Error();
+                  setApplyStatus("done");
+                } catch {
+                  setApplyStatus("error");
+                }
+              }}
+            >
+              <p>
+                Sign up as an artist or DJ for the showcase at Smith’s Olde Bar.
+                We store your stage name, email, city, links, and consent. The
+                signup list is not published.
+              </p>
+              <label>
+                Stage name
+                <input required name="stageName" maxLength={90} />
+              </label>
+              <label>
+                Email address
+                <input
+                  required
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  maxLength={254}
+                />
+              </label>
+              <fieldset className="role-choice">
+                <legend>I am signing up as</legend>
+                <label>
+                  <input type="radio" name="role" value="artist" defaultChecked required /> Artist
+                </label>
+                <label>
+                  <input type="radio" name="role" value="dj" required /> DJ
+                </label>
+              </fieldset>
+              <label>
+                City
+                <input required name="city" maxLength={80} />
+              </label>
+              <label>
+                Streaming link
+                <input
+                  required
+                  type="url"
+                  name="streamingUrl"
+                  placeholder="https://"
+                  maxLength={500}
+                />
+              </label>
+              <label>
+                EPK link, optional
+                <input type="url" name="epkUrl" placeholder="https://" maxLength={500} />
+              </label>
+              <label>
+                <input type="checkbox" name="consent" required /> I agree to be
+                contacted about this signup
+              </label>
+              {applyStatus === "error" && (
+                <p id="apply-error" ref={applyAlertRef} tabIndex={-1} role="alert">
+                  Couldn’t save your signup. Please try again.
+                </p>
+              )}
+              <button
+                disabled={applyStatus === "saving"}
+                aria-describedby={applyStatus === "error" ? "apply-error" : undefined}
+              >
+                {applyStatus === "saving" ? "Saving…" : "Submit artist / DJ signup"} ↗
+              </button>
+            </form>
+          )
+        ) : status === "done" ? (
           <p role="status">
             {ticket
               ? "Your ticket alert signup is saved. No ticket has been reserved."
@@ -348,7 +500,7 @@ export default function Summit({ link }: { link: string }) {
           </p>
         ) : (
           <form
-            key={String(ticket)}
+            key={mode}
             onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);

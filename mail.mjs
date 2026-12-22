@@ -68,25 +68,62 @@ export function createMailProvider({ mode = "dry_run", send } = {}) {
   return { mode: "live", send };
 }
 
-export function createLiveSender({ from, replyTo, apiUrl, apiKey, fetchImpl = fetch }) {
+export const SENDGRID_MAIL_URL = "https://api.sendgrid.com/v3/mail/send";
+
+export function parseMailbox(value) {
+  const raw = String(value || "").trim();
+  const named = raw.match(/^(.*?)\s*<([^<>\s]+)>$/);
+  const email = (named ? named[2] : raw).trim();
+  const name = named ? named[1].trim().replace(/^"|"$/g, "") : "";
+  if (!email.includes("@") || /\s/.test(email)) return null;
+  return name ? { email, name } : { email };
+}
+
+export function sendGridPayload(message, { from, replyTo, sandbox = true }) {
+  const sender = parseMailbox(from);
+  const reply = parseMailbox(replyTo);
+  const recipient = parseMailbox(message.to);
+  if (!sender || !reply || !recipient) throw new Error("sender address is invalid");
+  const payload = {
+    personalizations: [{ to: [recipient] }],
+    from: sender,
+    reply_to: reply,
+    subject: message.subject,
+    content: [{ type: "text/plain", value: message.text }],
+    categories: ["artist-summit", message.preference].filter(Boolean),
+  };
+  if (message.listUnsubscribe) {
+    payload.headers = {
+      "List-Unsubscribe": `<${message.listUnsubscribe}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    };
+  }
+  if (sandbox) payload.mail_settings = { sandbox_mode: { enable: true } };
+  return payload;
+}
+
+export function createLiveSender({
+  from,
+  replyTo,
+  apiUrl = SENDGRID_MAIL_URL,
+  apiKey,
+  sandbox = true,
+  fetchImpl = fetch,
+}) {
   return async function send(message) {
+    if (!apiUrl.startsWith("https://")) throw new Error("sender URL must be https");
     const response = await fetchImpl(apiUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        from,
-        replyTo,
-        to: message.to,
-        subject: message.subject,
-        text: message.text,
-        listUnsubscribe: message.listUnsubscribe,
-      }),
+      body: JSON.stringify(sendGridPayload(message, { from, replyTo, sandbox })),
     });
-    if (!response.ok) throw new Error(`sender status ${response.status}`);
-    return { ok: true, dryRun: false };
+    if (response.status !== 202 && response.status !== 200) {
+      throw new Error(`sender status ${response.status}`);
+    }
+    return { ok: true, dryRun: false, sandbox, status: response.status };
   };
 }
 
@@ -95,10 +132,11 @@ export function senderSettings(env = process.env) {
     provider: env.EMAIL_PROVIDER || "dry_run",
     from: env.EMAIL_FROM || "",
     replyTo: env.EMAIL_REPLY_TO || "",
-    apiUrl: env.EMAIL_API_URL || "",
+    apiUrl: env.EMAIL_API_URL || SENDGRID_MAIL_URL,
     apiKey: env.EMAIL_API_KEY || "",
     secret: env.EMAIL_UNSUBSCRIBE_SECRET || "",
     baseUrl: (env.PUBLIC_BASE_URL || "http://127.0.0.1:8787").replace(/\/$/, ""),
+    sandbox: env.EMAIL_SANDBOX !== "0",
   };
 }
 
@@ -161,10 +199,10 @@ function fill(text, url) {
   return text.replaceAll("{{unsubscribe}}", url);
 }
 
-export function enqueue(db, message) {
-  const existing = db.prepare("SELECT id FROM outbox WHERE dedupe_key = ?").get(message.dedupeKey);
+export async function enqueue(db, message) {
+  const existing = await db.prepare("SELECT id FROM outbox WHERE dedupe_key = ?").get(message.dedupeKey);
   if (existing) return { id: existing.id, duplicate: true };
-  const result = db
+  await db
     .prepare(
       `INSERT INTO outbox(dedupe_key,email,preference,kind,subject,body,status)
        VALUES(?,?,?,?,?,?,'queued')`,
@@ -177,10 +215,11 @@ export function enqueue(db, message) {
       message.subject,
       message.body,
     );
-  return { id: Number(result.lastInsertRowid), duplicate: false };
+  const inserted = await db.prepare("SELECT id FROM outbox WHERE dedupe_key = ?").get(message.dedupeKey);
+  return { id: Number(inserted.id), duplicate: false };
 }
 
-function queuePreference(db, row, preference, sample, secret, baseUrl, dedupeKey) {
+async function queuePreference(db, row, preference, sample, secret, baseUrl, dedupeKey) {
   if (row[preference] !== 1 || row[`${preference}_suppressed_at`]) return null;
   const url = unsubscribeUrl(baseUrl, secret, row.email, preference);
   return enqueue(db, {
@@ -193,12 +232,12 @@ function queuePreference(db, row, preference, sample, secret, baseUrl, dedupeKey
   });
 }
 
-export function queueConfirmation(db, data, { secret, baseUrl }) {
+export async function queueConfirmation(db, data, { secret, baseUrl }) {
   const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
-  const row = db.prepare("SELECT * FROM signups WHERE email = ?").get(email);
+  const row = await db.prepare("SELECT * FROM signups WHERE email = ?").get(email);
   if (!row) return [];
   const queued = [];
-  const tickets = queuePreference(
+  const tickets = await queuePreference(
     db,
     row,
     "tickets",
@@ -207,7 +246,7 @@ export function queueConfirmation(db, data, { secret, baseUrl }) {
     baseUrl,
     `confirmation:tickets:${email}:${row.tickets_consent_at}`,
   );
-  const updates = queuePreference(
+  const updates = await queuePreference(
     db,
     row,
     "updates",
@@ -221,8 +260,8 @@ export function queueConfirmation(db, data, { secret, baseUrl }) {
   return queued;
 }
 
-function queueAudience(db, preference, sample, campaign, secret, baseUrl) {
-  const rows = db
+async function queueAudience(db, preference, sample, campaign, secret, baseUrl) {
+  const rows = await db
     .prepare(
       `SELECT * FROM signups WHERE ${preference} = 1 AND ${preference}_suppressed_at IS NULL`,
     )
@@ -230,7 +269,7 @@ function queueAudience(db, preference, sample, campaign, secret, baseUrl) {
   let queued = 0;
   let duplicates = 0;
   for (const row of rows) {
-    const result = queuePreference(
+    const result = await queuePreference(
       db,
       row,
       preference,
@@ -246,7 +285,7 @@ function queueAudience(db, preference, sample, campaign, secret, baseUrl) {
   return { queued, duplicates };
 }
 
-export function queueTicketLaunch(db, campaign, mail) {
+export async function queueTicketLaunch(db, campaign, mail) {
   return queueAudience(
     db,
     "tickets",
@@ -257,7 +296,7 @@ export function queueTicketLaunch(db, campaign, mail) {
   );
 }
 
-export function queueVenueUpdate(db, campaign, mail) {
+export async function queueVenueUpdate(db, campaign, mail) {
   return queueAudience(
     db,
     "updates",
@@ -268,28 +307,28 @@ export function queueVenueUpdate(db, campaign, mail) {
   );
 }
 
-export function suppress(db, email, preference) {
+export async function suppress(db, email, preference) {
   if (!PREFERENCES.has(preference)) return false;
   const column = preference === "tickets" ? "tickets" : "updates";
-  const row = db.prepare(`SELECT ${column} AS flag FROM signups WHERE email = ?`).get(email);
+  const row = await db.prepare(`SELECT ${column} AS flag FROM signups WHERE email = ?`).get(email);
   if (!row) return false;
   if (row.flag !== 1) return true;
   const now = new Date().toISOString();
-  db.prepare(`UPDATE signups SET ${column} = 0, ${column}_suppressed_at = ? WHERE email = ?`).run(now, email);
+  await db.prepare(`UPDATE signups SET ${column} = 0, ${column}_suppressed_at = ? WHERE email = ?`).run(now, email);
   return true;
 }
 
 export async function deliverOutbox(db, provider, options = {}) {
   const retryLimit = options.retryLimit ?? RETRY_LIMIT;
-  const rows = db
+  const rows = await db
     .prepare("SELECT * FROM outbox WHERE status = 'queued' AND attempts < ? ORDER BY id")
     .all(retryLimit);
   for (const row of rows) {
-    const person = db.prepare("SELECT * FROM signups WHERE email = ?").get(row.email);
+    const person = await db.prepare("SELECT * FROM signups WHERE email = ?").get(row.email);
     const active = person && person[row.preference] === 1 && !person[`${row.preference}_suppressed_at`];
     const now = new Date().toISOString();
     if (!active) {
-      db.prepare("UPDATE outbox SET status = 'suppressed', attempts = attempts + 1, updated_at = ? WHERE id = ?").run(now, row.id);
+      await db.prepare("UPDATE outbox SET status = 'suppressed', attempts = attempts + 1, updated_at = ? WHERE id = ?").run(now, row.id);
       continue;
     }
     try {
@@ -303,14 +342,14 @@ export async function deliverOutbox(db, provider, options = {}) {
             ? unsubscribeUrl(options.baseUrl, options.secret, row.email, row.preference)
             : undefined,
       });
-      db.prepare("UPDATE outbox SET status = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?").run(
+      await db.prepare("UPDATE outbox SET status = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?").run(
         result?.dryRun ? "dry_run" : "sent",
         now,
         row.id,
       );
     } catch (error) {
       const attempts = row.attempts + 1;
-      db.prepare(
+      await db.prepare(
         "UPDATE outbox SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE id = ?",
       ).run(
         attempts >= retryLimit ? "failed" : "queued",
@@ -333,7 +372,7 @@ export function unsubscribePage(preference, ok) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${ok ? "Unsubscribed" : "Unsubscribe link"} · Artist Summit</title>
-<body style="margin:0;background:#090909;color:#faf9f3;font:18px Arial,sans-serif">
+<body style="margin:0;background:#07070c;color:#f7f4ee;font:18px Arial,sans-serif">
 <main style="max-width:36rem;margin:0 auto;padding:48px 24px">
 <h1 style="font-size:40px;line-height:1">Artist Summit</h1>
 <p role="status">${message}</p>

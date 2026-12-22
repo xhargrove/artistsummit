@@ -1,11 +1,12 @@
 import { createServer } from "node:http";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { openDB, save } from "./api.mjs";
+import { openDB, save, saveApplication } from "./api.mjs";
+import { openPostgres } from "./db.mjs";
 import {
   createLiveSender,
   createMailProvider,
@@ -162,6 +163,7 @@ export function createSignupServer({
   staticDir = "",
   mail = null,
   checkout = null,
+  applicationsOpen = false,
 } = {}) {
   const allow = createLimiter(rateLimitMax, rateLimitWindowMs);
   const origins = new Set(allowedOrigins.filter(Boolean));
@@ -175,7 +177,7 @@ export function createSignupServer({
         if (!limit.ok) return reply(res, 429, { "Retry-After": String(limit.retryAfter) });
         const token = url.searchParams.get("token") || "";
         const parsed = readUnsubscribe(mail.secret, token);
-        const ok = parsed ? suppress(db, parsed.email, parsed.preference) : false;
+        const ok = parsed ? await suppress(db, parsed.email, parsed.preference) : false;
         const html = unsubscribePage(parsed?.preference, ok);
         res.writeHead(ok ? 200 : 400, {
           "Content-Type": "text/html; charset=utf-8",
@@ -186,7 +188,7 @@ export function createSignupServer({
         return;
       }
       if (url.pathname === "/api/offers" && req.method === "GET") {
-        const passes = checkout ? listOffers(db, checkout.catalog) : [];
+        const passes = checkout ? await listOffers(db, checkout.catalog) : [];
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify({ checkout: Boolean(checkout && passes.length), passes }));
         return;
@@ -203,7 +205,7 @@ export function createSignupServer({
         } catch {
           return reply(res, 400);
         }
-        const created = createCheckout(db, checkout.catalog, data?.passId);
+        const created = await createCheckout(db, checkout.catalog, data?.passId);
         if (created.error) return reply(res, created.error);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify({ ok: true, url: `${checkout.baseUrl}/mock-checkout/${created.order.id}` }));
@@ -211,7 +213,7 @@ export function createSignupServer({
       }
       const orderMatch = url.pathname.match(/^\/api\/orders\/(ord_[a-f0-9]{24})$/);
       if (orderMatch && req.method === "GET") {
-        const status = orderStatus(db, orderMatch[1]);
+        const status = await orderStatus(db, orderMatch[1]);
         if (!status) return reply(res, 404);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify(status));
@@ -228,7 +230,7 @@ export function createSignupServer({
         } catch {
           return reply(res, 400);
         }
-        const result = applyPaymentEvent(db, checkout.catalog, event);
+        const result = await applyPaymentEvent(db, checkout.catalog, event);
         if (result.error) return reply(res, result.error);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify({ ok: true, duplicate: Boolean(result.duplicate), fulfilled: result.fulfilled !== false }));
@@ -236,7 +238,7 @@ export function createSignupServer({
       }
       const mockMatch = url.pathname.match(/^\/mock-checkout\/(ord_[a-f0-9]{24})$/);
       if (mockMatch && checkout) {
-        const current = db.prepare("SELECT * FROM orders WHERE id = ?").get(mockMatch[1]);
+        const current = await db.prepare("SELECT * FROM orders WHERE id = ?").get(mockMatch[1]);
         const pass = current && checkout.catalog.find((item) => item.id === current.pass_id);
         if (!current || !pass) return reply(res, 404);
         if (req.method === "GET") {
@@ -247,7 +249,7 @@ export function createSignupServer({
         if (req.method !== "POST") return reply(res, 405);
         const action = new URLSearchParams(await readBody(req)).get("action");
         if (action !== "pay" && action !== "cancel") return reply(res, 400);
-        applyPaymentEvent(db, checkout.catalog, {
+        await applyPaymentEvent(db, checkout.catalog, {
           id: `mock_${current.id}_${action}`,
           type: action === "pay" ? "payment.succeeded" : "payment.cancelled",
           orderId: current.id,
@@ -260,10 +262,32 @@ export function createSignupServer({
         return;
       }
       if (url.pathname === "/tickets/result" && req.method === "GET") {
-        const status = orderStatus(db, url.searchParams.get("order") || "");
+        const status = await orderStatus(db, url.searchParams.get("order") || "");
         res.writeHead(status ? 200 : 404, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(resultPage(status));
         return;
+      }
+      if (url.pathname === "/api/applications" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ open: Boolean(applicationsOpen) }));
+        return;
+      }
+      if (url.pathname === "/api/applications" && req.method === "POST") {
+        if (!applicationsOpen) return reply(res, 404);
+        if (
+          !originAllowed(req, origins) ||
+          !req.headers["content-type"]?.startsWith("application/json")
+        )
+          return reply(res, 403);
+        const limit = allow(clientIp(req, trustProxy));
+        if (!limit.ok) return reply(res, 429, { "Retry-After": String(limit.retryAfter) });
+        let data;
+        try {
+          data = JSON.parse(await readBody(req));
+        } catch (error) {
+          return reply(res, error.status === 413 ? 413 : 400);
+        }
+        return reply(res, (await saveApplication(db, data)) ? 200 : 400);
       }
       if (url.pathname !== "/api/signup") {
         if (serveStatic(req, res, root)) return;
@@ -283,10 +307,10 @@ export function createSignupServer({
       } catch (error) {
         return reply(res, error.status === 413 ? 413 : 400);
       }
-      const saved = save(db, data);
+      const saved = await save(db, data);
       if (saved && mail) {
         try {
-          queueConfirmation(db, data, mail);
+          await queueConfirmation(db, data, mail);
           await deliverOutbox(db, mail.provider, mail);
         } catch {
           // The signup is already stored. Delivery can be replayed from the outbox.
@@ -300,14 +324,43 @@ export function createSignupServer({
   });
 }
 
+export function loadLocalEnv(env = process.env, dir = process.cwd()) {
+  const locked = new Set(Object.keys(env));
+  for (const name of [".env", ".env.local"]) {
+    let text = "";
+    try {
+      text = readFileSync(join(dir, name), "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = trimmed.indexOf("=");
+      if (eq < 1) continue;
+      const key = trimmed.slice(0, eq).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || locked.has(key)) continue;
+      let value = trimmed.slice(eq + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
 export function databasePath(env = process.env) {
   return env.DATABASE_PATH || join(homedir(), ".artist-summit-local", "signups.sqlite");
 }
 
-export function startServer(env = process.env) {
+export async function startServer(env = process.env) {
   const path = databasePath(env);
   mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  const db = openDB(path);
+  const db = env.SUPABASE_DIRECT_URL ? await openPostgres(env.SUPABASE_DIRECT_URL) : openDB(path);
   const settings = senderSettings(env);
   const secret = settings.secret || localUnsubscribeSecret(dirname(path));
   let provider = createMailProvider({ mode: "dry_run" });
@@ -322,6 +375,7 @@ export function startServer(env = process.env) {
           replyTo: settings.replyTo,
           apiUrl: settings.apiUrl,
           apiKey: settings.apiKey,
+          sandbox: settings.sandbox,
         }),
       });
     }
@@ -347,6 +401,7 @@ export function startServer(env = process.env) {
       catalog.length && paymentsSecret
         ? { catalog, secret: paymentsSecret, baseUrl: settings.baseUrl }
         : null,
+    applicationsOpen: env.APPLICATIONS_OPEN === "1",
   });
   const port = Number(env.PORT || 8787);
   const host = env.HOST || "127.0.0.1";
@@ -356,7 +411,8 @@ export function startServer(env = process.env) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = startServer();
+  loadLocalEnv();
+  const server = await startServer();
   server.on("listening", () => {
     const address = server.address();
     console.log(`Signup API http://${address.address}:${address.port}`);

@@ -1,15 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openDB, save } from "./api.mjs";
-import { BODY_LIMIT, createSignupServer } from "./server.mjs";
+import { BODY_LIMIT, createSignupServer, loadLocalEnv } from "./server.mjs";
 import { signWebhook } from "./checkout.mjs";
 import {
   createLiveSender,
   createMailProvider,
+  sendGridPayload,
   deliverOutbox,
   queueConfirmation,
   queueTicketLaunch,
@@ -31,21 +32,28 @@ import {
   toIcs,
   venueAnswers,
 } from "./src/events.ts";
-test("reject invalid data and preserve both preferences for a repeat signup", () => {
+test("local env file fills blanks and does not override the process", () => {
+  const dir = mkdtempSync(join(tmpdir(), "artist-summit-env-"));
+  writeFileSync(join(dir, ".env.local"), 'EMAIL_FROM="Artist Summit <from@example.org>"\nEMAIL_API_KEY=already\n');
+  const env = { EMAIL_API_KEY: "process-key" };
+  loadLocalEnv(env, dir);
+  assert.equal(env.EMAIL_FROM, "Artist Summit <from@example.org>");
+  assert.equal(env.EMAIL_API_KEY, "process-key");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("reject invalid data and preserve both preferences for a repeat signup", async () => {
   const db = openDB(":memory:");
   const person = { name: "Demo", email: "Test@example.org" };
-  assert.equal(save(db, person), false);
-  assert.equal(save(db, { ...person, email: "invalid", updates: true }), false);
-  assert.equal(save(db, { ...person, tickets: true }), true);
+  assert.equal(await save(db, person), false);
+  assert.equal(await save(db, { ...person, email: "invalid", updates: true }), false);
+  assert.equal(await save(db, { ...person, tickets: true }), true);
   assert.equal(
-    save(db, { ...person, email: "test@example.org", updates: true }),
+    await save(db, { ...person, email: "test@example.org", updates: true }),
     true,
   );
   assert.deepEqual(
-    db
-      .prepare("SELECT * FROM signups")
-      .all()
-      .map((r) => [r.email, r.tickets, r.updates]),
+    (await db.prepare("SELECT * FROM signups").all()).map((r) => [r.email, r.tickets, r.updates]),
     [["test@example.org", 1, 1]],
   );
   db.close();
@@ -142,7 +150,7 @@ test("merges simultaneous duplicate signups and records each consent time", asyn
     ]);
     assert.equal(tickets.status, 200);
     assert.equal(updates.status, 200);
-    const rows = db.prepare("SELECT * FROM signups").all();
+    const rows = await db.prepare("SELECT * FROM signups").all();
     assert.equal(rows.length, 1);
     assert.equal(rows[0].email, "race@example.org");
     assert.equal(rows[0].tickets, 1);
@@ -169,7 +177,7 @@ test("rejects an oversized body and an invalid email without storing them", asyn
     });
     assert.equal(invalid.status, 400);
     assert.deepEqual(await invalid.json(), { ok: false });
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM signups").get().n, 0);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM signups").get()).n, 0);
   });
 });
 
@@ -192,7 +200,7 @@ test("rate limit responses stay free of subscriber data", async () => {
   });
 });
 
-test("adds consent columns to a database created before them", () => {
+test("adds consent columns to a database created before them", async () => {
   const dir = mkdtempSync(join(tmpdir(), "artist-summit-"));
   const path = join(dir, "signups.sqlite");
   const legacy = new DatabaseSync(path);
@@ -201,14 +209,11 @@ test("adds consent columns to a database created before them", () => {
   );
   legacy.close();
   const db = openDB(path);
-  const columns = db
-    .prepare("PRAGMA table_info(signups)")
-    .all()
-    .map((column) => column.name);
+  const columns = (await db.prepare("PRAGMA table_info(signups)").all()).map((column) => column.name);
   assert.equal(columns.includes("tickets_consent_at"), true);
   assert.equal(columns.includes("updates_consent_at"), true);
-  assert.equal(save(db, { name: "Old", email: "old@example.org", tickets: true }), true);
-  const row = db.prepare("SELECT tickets_consent_at, updates_consent_at FROM signups").get();
+  assert.equal(await save(db, { name: "Old", email: "old@example.org", tickets: true }), true);
+  const row = await db.prepare("SELECT tickets_consent_at, updates_consent_at FROM signups").get();
   assert.match(row.tickets_consent_at, /^\d{4}/);
   assert.equal(row.updates_consent_at, null);
   db.close();
@@ -217,21 +222,21 @@ test("adds consent columns to a database created before them", () => {
 
 const mail = { secret: "test-secret", baseUrl: "http://127.0.0.1:8787" };
 
-function seed(db, person) {
-  assert.equal(save(db, person), true);
+async function seed(db, person) {
+  assert.equal(await save(db, person), true);
 }
 
 test("ticket launch, venue updates, opt-out and replay stay on the dry-run outbox", async () => {
   const db = openDB(":memory:");
   const provider = createMailProvider({ mode: "dry_run" });
-  seed(db, { name: "Ticket Only", email: "tickets@example.org", tickets: true });
-  seed(db, { name: "News Only", email: "news@example.org", updates: true });
-  seed(db, { name: "Both", email: "both@example.org", tickets: true, updates: true });
-  queueConfirmation(db, { email: "tickets@example.org" }, mail);
-  queueConfirmation(db, { email: "news@example.org" }, mail);
-  queueConfirmation(db, { email: "both@example.org" }, mail);
+  await seed(db, { name: "Ticket Only", email: "tickets@example.org", tickets: true });
+  await seed(db, { name: "News Only", email: "news@example.org", updates: true });
+  await seed(db, { name: "Both", email: "both@example.org", tickets: true, updates: true });
+  await queueConfirmation(db, { email: "tickets@example.org" }, mail);
+  await queueConfirmation(db, { email: "news@example.org" }, mail);
+  await queueConfirmation(db, { email: "both@example.org" }, mail);
   await deliverOutbox(db, provider, mail);
-  const confirmations = db.prepare("SELECT email, preference, status FROM outbox WHERE kind = 'confirmation'").all();
+  const confirmations = await db.prepare("SELECT email, preference, status FROM outbox WHERE kind = 'confirmation'").all();
   assert.deepEqual(
     confirmations.map((row) => [row.email, row.preference, row.status]).sort(),
     [
@@ -245,26 +250,26 @@ test("ticket launch, venue updates, opt-out and replay stay on the dry-run outbo
   assert.match(samples.venueUpdate.text, /Ours Studios/);
   assert.match(samples.venueUpdate.text, /separate from Sunday/);
 
-  const launch = queueTicketLaunch(db, "launch-1", mail);
+  const launch = await queueTicketLaunch(db, "launch-1", mail);
   assert.equal(launch.queued, 2);
   await deliverOutbox(db, provider, mail);
-  const launchRows = db.prepare("SELECT email FROM outbox WHERE kind = 'ticket_launch' AND status = 'dry_run'").all();
+  const launchRows = await db.prepare("SELECT email FROM outbox WHERE kind = 'ticket_launch' AND status = 'dry_run'").all();
   assert.deepEqual(launchRows.map((row) => row.email).sort(), ["both@example.org", "tickets@example.org"]);
 
-  assert.equal(suppress(db, "both@example.org", "updates"), true);
-  const venue = queueVenueUpdate(db, "venues-1", mail);
+  assert.equal(await suppress(db, "both@example.org", "updates"), true);
+  const venue = await queueVenueUpdate(db, "venues-1", mail);
   assert.equal(venue.queued, 1);
   await deliverOutbox(db, provider, mail);
-  const venueRows = db.prepare("SELECT email, status FROM outbox WHERE kind = 'venue_update'").all();
+  const venueRows = await db.prepare("SELECT email, status FROM outbox WHERE kind = 'venue_update'").all();
   assert.equal(venueRows.length, 1);
   assert.equal(venueRows[0].email, "news@example.org");
   assert.equal(venueRows[0].status, "dry_run");
 
-  const replay = queueVenueUpdate(db, "venues-1", mail);
+  const replay = await queueVenueUpdate(db, "venues-1", mail);
   assert.equal(replay.duplicates, 1);
   assert.equal(replay.queued, 0);
   await deliverOutbox(db, provider, mail);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'venue_update'").get().n, 1);
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'venue_update'").get()).n, 1);
 
   const token = signUnsubscribe(mail.secret, "tickets@example.org", "tickets");
   assert.deepEqual(readUnsubscribe(mail.secret, token), {
@@ -277,8 +282,8 @@ test("ticket launch, venue updates, opt-out and replay stay on the dry-run outbo
 
 test("a failing sender stops after the retry limit", async () => {
   const db = openDB(":memory:");
-  seed(db, { name: "Retry", email: "retry@example.org", updates: true });
-  queueVenueUpdate(db, "venues-retry", { ...mail });
+  await seed(db, { name: "Retry", email: "retry@example.org", updates: true });
+  await queueVenueUpdate(db, "venues-retry", { ...mail });
   const provider = {
     mode: "live",
     async send() {
@@ -286,7 +291,7 @@ test("a failing sender stops after the retry limit", async () => {
     },
   };
   for (let attempt = 0; attempt < 4; attempt += 1) await deliverOutbox(db, provider, mail);
-  const row = db.prepare("SELECT status, attempts FROM outbox").get();
+  const row = await db.prepare("SELECT status, attempts FROM outbox").get();
   assert.equal(row.status, "failed");
   assert.equal(row.attempts, 3);
   db.close();
@@ -296,19 +301,59 @@ test("signup queues a dry-run confirmation and unsubscribe turns off one prefere
   const provider = createMailProvider({ mode: "dry_run" });
   const calls = [];
   const live = createLiveSender({
-    from: "summit@example.org",
+    from: "Artist Summit <summit@example.org>",
     replyTo: "summit@example.org",
     apiUrl: "https://mail.example.org/send",
     apiKey: "test-key",
     fetchImpl: async (url, options) => {
-      calls.push({ url, authorization: options.headers.Authorization });
-      return { ok: true };
+      calls.push({ url, authorization: options.headers.Authorization, body: JSON.parse(options.body) });
+      return { ok: true, status: 202 };
     },
   });
-  await live({ to: "sample@example.org", subject: "Sample", text: "Sample" });
+  const sent = await live({
+    to: "sample@example.org",
+    subject: "Sample",
+    text: "Sample",
+    preference: "tickets",
+    listUnsubscribe: "https://example.org/api/unsubscribe?token=abc",
+  });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://mail.example.org/send");
   assert.equal(calls[0].authorization, "Bearer test-key");
+  assert.equal(sent.status, 202);
+  assert.equal(calls[0].body.mail_settings.sandbox_mode.enable, true);
+  assert.equal(calls[0].body.from.email, "summit@example.org");
+  assert.equal(calls[0].body.from.name, "Artist Summit");
+  assert.equal(calls[0].body.personalizations[0].to[0].email, "sample@example.org");
+  assert.equal(calls[0].body.headers["List-Unsubscribe"], "<https://example.org/api/unsubscribe?token=abc>");
+  assert.throws(
+    () => sendGridPayload({ to: "not-an-email", subject: "S", text: "T" }, { from: "a@example.org", replyTo: "b@example.org" }),
+    /sender address is invalid/,
+  );
+  const delivered = [];
+  const real = createLiveSender({
+    from: "summit@example.org",
+    replyTo: "summit@example.org",
+    apiUrl: "https://mail.example.org/send",
+    apiKey: "test-key",
+    sandbox: false,
+    fetchImpl: async (_url, options) => {
+      delivered.push(JSON.parse(options.body));
+      return { status: 400 };
+    },
+  });
+  await assert.rejects(real({ to: "sample@example.org", subject: "Sample", text: "Sample" }), /sender status 400/);
+  assert.equal(delivered[0].mail_settings, undefined);
+  await assert.rejects(
+    createLiveSender({
+      from: "summit@example.org",
+      replyTo: "summit@example.org",
+      apiUrl: "http://mail.example.org/send",
+      apiKey: "test-key",
+      fetchImpl: async () => ({ status: 202 }),
+    })({ to: "sample@example.org", subject: "Sample", text: "Sample" }),
+    /sender URL must be https/,
+  );
 
   await withServer({ mail: { ...mail, provider } }, async ({ origin, db }) => {
     const saved = await post(origin, {
@@ -317,7 +362,7 @@ test("signup queues a dry-run confirmation and unsubscribe turns off one prefere
       tickets: true,
     });
     assert.equal(saved.status, 200);
-    const note = db.prepare("SELECT preference, status, body FROM outbox").get();
+    const note = await db.prepare("SELECT preference, status, body FROM outbox").get();
     assert.equal(note.preference, "tickets");
     assert.equal(note.status, "dry_run");
     assert.match(note.body, /does not reserve a ticket/);
@@ -326,11 +371,11 @@ test("signup queues a dry-run confirmation and unsubscribe turns off one prefere
     const page = await fetch(`${origin}/api/unsubscribe?token=${encodeURIComponent(token)}`);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Ticket alerts are turned off/);
-    const row = db.prepare("SELECT tickets, updates, tickets_suppressed_at FROM signups").get();
+    const row = await db.prepare("SELECT tickets, updates, tickets_suppressed_at FROM signups").get();
     assert.equal(row.tickets, 0);
     assert.equal(row.updates, 0);
     assert.ok(row.tickets_suppressed_at);
-    const again = queueTicketLaunch(db, "after-opt-out", mail);
+    const again = await queueTicketLaunch(db, "after-opt-out", mail);
     assert.equal(again.queued, 0);
   });
 });
@@ -382,13 +427,13 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
       const created = await started.json();
       assert.equal(started.status, 200);
       const orderId = created.url.split("/").pop();
-      const stored = db.prepare("SELECT unit_amount, status FROM orders WHERE id = ?").get(orderId);
+      const stored = await db.prepare("SELECT unit_amount, status FROM orders WHERE id = ?").get(orderId);
       assert.equal(stored.unit_amount, 100);
       assert.equal(stored.status, "pending");
       const before = await fetch(`${origin}/tickets/result?order=${orderId}`);
       assert.match(await before.text(), /does not complete an order/);
-      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId).status, "pending");
-      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admissions").get().n, 0);
+      assert.equal((await db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId)).status, "pending");
+      assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM admissions").get()).n, 0);
 
       const event = {
         id: "evt-pay-1",
@@ -402,7 +447,7 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
       const second = await webhook(origin, event);
       assert.equal(first.status, 200);
       assert.equal((await second.json()).duplicate, true);
-      const codes = db.prepare("SELECT code FROM admissions WHERE status = 'active'").all();
+      const codes = await db.prepare("SELECT code FROM admissions WHERE status = 'active'").all();
       assert.equal(codes.length, 1);
 
       const other = await fetch(`${origin}/api/checkout`, {
@@ -412,7 +457,7 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
       });
       assert.equal(other.status, 409);
 
-      const abandoned = db.prepare("SELECT id FROM orders WHERE status = 'pending'").get();
+      const abandoned = await db.prepare("SELECT id FROM orders WHERE status = 'pending'").get();
       assert.equal(abandoned, undefined);
 
       await webhook(origin, {
@@ -423,8 +468,8 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
         unitAmount: 100,
         currency: "usd",
       });
-      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId).status, "refunded");
-      assert.equal(db.prepare("SELECT status FROM admissions WHERE order_id = ?").get(orderId).status, "refunded");
+      assert.equal((await db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId)).status, "refunded");
+      assert.equal((await db.prepare("SELECT status FROM admissions WHERE order_id = ?").get(orderId)).status, "refunded");
 
       const again = await fetch(`${origin}/api/checkout`, {
         method: "POST",
@@ -439,7 +484,7 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
         redirect: "manual",
       });
       assert.equal(cancelled.status, 303);
-      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(next).status, "cancelled");
+      assert.equal((await db.prepare("SELECT status FROM orders WHERE id = ?").get(next)).status, "cancelled");
       const late = await webhook(origin, {
         id: "evt-late-pay",
         type: "payment.succeeded",
@@ -449,7 +494,7 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
         currency: "usd",
       });
       assert.equal((await late.json()).fulfilled, false);
-      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(next).status, "cancelled");
+      assert.equal((await db.prepare("SELECT status FROM orders WHERE id = ?").get(next)).status, "cancelled");
 
       const held = await fetch(`${origin}/api/checkout`, {
         method: "POST",
@@ -487,8 +532,8 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
         currency: "usd",
       });
       assert.equal((await lost.json()).fulfilled, false);
-      assert.equal(db.prepare("SELECT status FROM orders WHERE id = ?").get(idB).status, "unfulfilled");
-      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admissions WHERE status = 'active'").get().n, 1);
+      assert.equal((await db.prepare("SELECT status FROM orders WHERE id = ?").get(idB)).status, "unfulfilled");
+      assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM admissions WHERE status = 'active'").get()).n, 1);
       const unsigned = await fetch(`${origin}/api/webhooks/payments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -497,4 +542,56 @@ test("repeated callbacks, abandonment, cancellation, refunds, and the last ticke
       assert.equal(unsigned.status, 401);
     },
   );
+});
+
+test("artist applications stay closed and never list emails", async () => {
+  const application = {
+    stageName: "Night Set",
+    email: "Apply@example.org",
+    role: "dj",
+    city: "Atlanta",
+    streamingUrl: "https://example.org/night-set",
+    epkUrl: "",
+    consent: true,
+  };
+  await withServer({}, async ({ origin, db }) => {
+    const status = await fetch(`${origin}/api/applications`).then((r) => r.json());
+    assert.deepEqual(status, { open: false });
+    const closed = await fetch(`${origin}/api/applications`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify(application),
+    });
+    assert.equal(closed.status, 404);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM applications").get()).n, 0);
+  });
+  await withServer({ applicationsOpen: true }, async ({ origin, db }) => {
+    const saved = await fetch(`${origin}/api/applications`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify(application),
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), { ok: true });
+    const again = await fetch(`${origin}/api/applications`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ ...application, stageName: "Night Set Two" }),
+    });
+    assert.equal(again.status, 200);
+    const row = await db.prepare("SELECT email, stage_name, role, status FROM applications").get();
+    assert.equal(row.email, "apply@example.org");
+    assert.equal(row.stage_name, "Night Set Two");
+    assert.equal(row.role, "dj");
+    assert.equal(row.status, "received");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM applications").get()).n, 1);
+    const bad = await fetch(`${origin}/api/applications`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ ...application, email: "not-an-email" }),
+    });
+    assert.equal(bad.status, 400);
+    const listed = await fetch(`${origin}/api/applications`).then((r) => r.text());
+    assert.equal(listed.includes("apply@example.org"), false);
+  });
 });

@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { wrapSqlite } from "./db.mjs";
 
 const migrationsDir = fileURLToPath(new URL("./drizzle/", import.meta.url));
 
@@ -31,10 +32,10 @@ export function openDB(path) {
       throw error;
     }
   }
-  return db;
+  return wrapSqlite(db);
 }
 
-export function save(db, data) {
+export async function save(db, data) {
   const name = typeof data?.name === "string" ? data.name.trim() : "";
   const email =
     typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
@@ -49,12 +50,12 @@ export function save(db, data) {
   )
     return false;
   const now = new Date().toISOString();
-  db.prepare(
+  await db.prepare(
     `INSERT INTO signups(email,name,tickets,updates,tickets_consent_at,updates_consent_at)
      VALUES(?,?,?,?,?,?)
      ON CONFLICT(email) DO UPDATE SET
-       tickets=max(signups.tickets, excluded.tickets),
-       updates=max(signups.updates, excluded.updates),
+       tickets=CASE WHEN signups.tickets > excluded.tickets THEN signups.tickets ELSE excluded.tickets END,
+       updates=CASE WHEN signups.updates > excluded.updates THEN signups.updates ELSE excluded.updates END,
        tickets_consent_at=CASE
          WHEN signups.tickets = 1 THEN signups.tickets_consent_at
          ELSE excluded.tickets_consent_at
@@ -72,5 +73,56 @@ export function save(db, data) {
          ELSE signups.updates_suppressed_at
        END`,
   ).run(email, name, +tickets, +updates, tickets ? now : null, updates ? now : null);
+  return true;
+}
+
+function httpsUrl(value, required) {
+  if (value == null || value === "") return required ? null : "";
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return required ? null : "";
+  if (trimmed.length > 500) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveApplication(db, data) {
+  const stageName = typeof data?.stageName === "string" ? data.stageName.trim() : "";
+  const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
+  const role = data?.role === "dj" || data?.role === "artist" ? data.role : "";
+  const city = typeof data?.city === "string" ? data.city.trim() : "";
+  const streamingUrl = httpsUrl(data?.streamingUrl, true);
+  const epkUrl = httpsUrl(data?.epkUrl, false);
+  if (
+    !stageName ||
+    stageName.length > 90 ||
+    !role ||
+    !city ||
+    city.length > 80 ||
+    email.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    !streamingUrl ||
+    epkUrl == null ||
+    data?.consent !== true
+  )
+    return false;
+  const now = new Date().toISOString();
+  await db.prepare(
+    `INSERT INTO applications(email,stage_name,role,city,streaming_url,epk_url,status,consent_at,updated_at)
+     VALUES(?,?,?,?,?,?,'received',?,?)
+     ON CONFLICT(email) DO UPDATE SET
+       stage_name=excluded.stage_name,
+       role=excluded.role,
+       city=excluded.city,
+       streaming_url=excluded.streaming_url,
+       epk_url=excluded.epk_url,
+       consent_at=excluded.consent_at,
+       updated_at=excluded.updated_at`,
+  ).run(email, stageName, role, city, streamingUrl, epkUrl || null, now, now);
   return true;
 }

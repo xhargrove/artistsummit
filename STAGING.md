@@ -36,7 +36,7 @@ The local dev site at http://localhost:5173/ is still the waitlist. Checkout was
 
 ## Environment
 
-Server settings are process environment variables. They are not read from `.env` by `server.mjs`.
+Server settings are process environment variables. `npm start` and `npm run dev` also read `.env` and `.env.local`. A variable already set in the environment is kept.
 
 | Variable | This rehearsal | Production rule |
 | --- | --- | --- |
@@ -46,8 +46,9 @@ Server settings are process environment variables. They are not read from `.env`
 | `STATIC_DIR` | `dist` on the temporary server | `dist` after `npm run build` |
 | `ALLOWED_ORIGINS` | Vite origins during `npm run dev` | Public site origin |
 | `PUBLIC_BASE_URL` | `http://127.0.0.1:8793` on the temporary server | Public origin, required before live mail |
-| `EMAIL_PROVIDER` | unset, so dry run | Stay `dry_run` |
-| `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_API_URL`, `EMAIL_API_KEY` | unset | All four required before `live` |
+| `EMAIL_PROVIDER` | unset, so dry run | Stay `dry_run` until SendGrid is authenticated |
+| `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_API_KEY` | unset | Required before `live`. The API URL defaults to SendGrid Mail Send |
+| `EMAIL_SANDBOX` | on whenever live is enabled | Set `0` only to deliver real mail |
 | `EMAIL_UNSUBSCRIBE_SECRET` | local key file for dev | Server-only secret before public use |
 | `CHECKOUT_PASSES` | unset on dev; synthetic JSON only on the temporary server | Unset until approved |
 | `PAYMENTS_WEBHOOK_SECRET` | unset on dev | Unset until a provider is chosen |

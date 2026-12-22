@@ -7,13 +7,18 @@
 }
 html {
   scroll-behavior: smooth;
-  --green: #bdff39;
+  --gold: #f9ba16;
+  --orange: #fb772a;
+  --pink: #e63c66;
+  --blue: #2f4fd0;
+  --accent: #f9ba16;
+  --gradient: linear-gradient(90deg, #2f4fd0 0%, #7a3ad6 28%, #e63c66 55%, #fb772a 78%, #f9ba16 100%);
   --pad: 7vw;
 }
 body {
   margin: 0;
-  background: #090909;
-  color: #faf9f3;
+  background: #07070c;
+  color: #f7f4ee;
   font:
     16px Arial,
     sans-serif;
@@ -41,9 +46,10 @@ footer {
   height: 84px;
   border-bottom: 1px solid #333;
 }
-.logo {
-  font: 20px/0.97 Anton;
-  gap: 10px;
+.logo img {
+  display: block;
+  height: 48px;
+  width: auto;
 }
 nav {
   gap: 42px;
@@ -59,15 +65,21 @@ b {
 }
 nav a:hover,
 summary:hover,
-em,
 b {
-  color: var(--green);
+  color: var(--gold);
   font-style: normal;
+}
+em {
+  font-style: normal;
+  background: var(--gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 button,
 .btn {
   color: #080808;
-  background: var(--green);
+  background: var(--gold);
   border: 0;
   border-radius: 5px;
   cursor: pointer;
@@ -127,7 +139,7 @@ article p {
   border: 1px solid #fff9;
 }
 aside {
-  background: var(--green);
+  background: var(--gold);
   color: #090909;
   overflow: hidden;
   gap: 3vw;
@@ -161,7 +173,7 @@ summary {
 summary:after {
   content: "+";
   float: right;
-  color: var(--green);
+  color: var(--gold);
 }
 details[open] summary:after {
   content: "−";
@@ -177,9 +189,44 @@ dialog {
 }
 dialog {
   width: min(94%, 470px);
+  max-height: min(92vh, 760px);
+  overflow: auto;
   padding: 34px;
   border: 1px solid #555;
   border-radius: 8px;
+}
+.signup-modes {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 22px;
+}
+.signup-modes button {
+  flex: 1;
+  min-height: 43px;
+  margin: 0;
+  padding: 0 12px;
+  background: #111;
+  color: white;
+  border: 1px solid #555;
+}
+.signup-modes button[aria-pressed="true"] {
+  background: var(--gold);
+  color: #080808;
+  border-color: var(--gold);
+}
+.role-choice {
+  border: 0;
+  margin: 0 0 20px;
+  padding: 0;
+}
+.role-choice legend {
+  margin-bottom: 8px;
+}
+.role-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 18px;
 }
 dialog::backdrop {
   background: #000c;
@@ -198,7 +245,8 @@ dialog p {
   color: white;
   font-size: 28px;
 }
-input:not([type="checkbox"]) {
+input:not([type="checkbox"]),
+select {
   display: block;
   width: 100%;
   margin: 8px 0 20px;
@@ -209,13 +257,16 @@ input:not([type="checkbox"]) {
   font-size: 16px;
 }
 input {
-  accent-color: var(--green);
+  accent-color: var(--gold);
 }
 @media (max-width: 760px) {
   header {
     flex-wrap: wrap;
     height: 104px;
     padding-top: 10px;
+  }
+  .logo img {
+    height: 40px;
   }
   nav {
     order: 3;
@@ -272,7 +323,7 @@ input {
   margin: 40px 0 60px;
 }
 .days > div {
-  border-top: 2px solid var(--green);
+  border-top: 2px solid var(--gold);
   padding: 24px 0;
   line-height: 1.5;
 }
@@ -291,7 +342,7 @@ h3 {
 }
 .days a,
 .showcase a {
-  color: var(--green);
+  color: var(--gold);
   text-underline-offset: 4px;
 }
 .days a:hover,
@@ -307,7 +358,7 @@ a:focus-visible,
 button:focus-visible,
 summary:focus-visible,
 [tabindex="-1"]:focus {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--gold);
   outline-offset: 3px;
 }
 @media (max-width: 840px) {
@@ -323,7 +374,7 @@ summary:focus-visible,
   gap: 28px;
   padding: 32px;
   background: #181818;
-  border-left: 4px solid var(--green);
+  border-left: 4px solid var(--gold);
   margin: 0 0 48px;
   line-height: 1.5;
 }

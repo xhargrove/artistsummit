@@ -21,8 +21,8 @@ This independent development edition uses the artwork, layout, schedule and form
 - src/summit.tsx contains the page, schedule, FAQs and signup dialog. src/globals.css contains the styles.
 - public contains the hero image, icon and Anton font.
 - `npm run dev` starts the Node signup API and Vite. Vite proxies `/api` to the API. api.mjs opens SQLite and merges preferences by email. The local file is ~/.artist-summit-local/signups.sqlite. Use synthetic test addresses only.
-- Leave VITE_TICKET_URL blank for waitlist mode. For a checkout demo, copy .env.example to .env.local and set VITE_TICKET_URL to a public HTTPS test checkout link, then restart Vite. Never put secrets in VITE variables.
-- Checkout stays off until an approved catalog and webhook secret are set. Email stays in a local outbox until sender settings are completed. Artist applications and ticket check-in are not built. The staging checklist, owner decisions, and deploy steps are in STAGING.md. Do not publish from this rehearsal.
+- Leave VITE_TICKET_URL blank for waitlist mode. Copy .env.example to .env.local for local mail settings. The API reads `.env` and `.env.local` on startup and does not override variables already set in the environment. Never put secrets in VITE variables. A file named `env.local`, without the leading dot, is not read.
+- Checkout stays off until an approved catalog and webhook secret are set. Email stays in a local outbox until sender settings are completed. Artist and DJ applications stay closed until `APPLICATIONS_OPEN=1`. An application stores the contact email and is not a booking. There is no public list of applicants. Ticket check-in is not built. The staging checklist, owner decisions, and deploy steps are in STAGING.md. Do not publish from this rehearsal.
 
 ## Signup API
 
@@ -54,15 +54,18 @@ Signing up queues one confirmation for each preference that was accepted. The sa
 
 Unsubscribe links are signed with `EMAIL_UNSUBSCRIBE_SECRET`. Each link turns off only that preference. If the variable is unset, local development stores a key at `~/.artist-summit-local/unsubscribe.key`. Set a long random secret before any public use, and keep it off the client. Rotating the secret invalidates older links.
 
-Set all of these before changing `EMAIL_PROVIDER` from `dry_run` to `live`. If any are missing, the process stays on dry run.
+The live sender speaks the SendGrid Mail Send v3 JSON API. `EMAIL_PROVIDER` stays `dry_run` until every required setting below is present. If any are missing, the process stays on dry run and does not call SendGrid.
+
+A live process still uses SendGrid sandbox mode unless `EMAIL_SANDBOX=0`. Sandbox validates the request and does not deliver mail. SendGrid returns 202 when a message is queued and 200 when sandbox mode accepts it. Any other status stays in the outbox and retries up to 3 times. Each live message is one recipient, plain text, with a `List-Unsubscribe` header for that preference.
 
 | Variable | Purpose |
 | --- | --- |
 | `EMAIL_PROVIDER` | `dry_run` (default) or `live`. |
-| `EMAIL_FROM` | Sender address shown to recipients. |
-| `EMAIL_REPLY_TO` | Replies. |
-| `EMAIL_API_URL` | HTTPS endpoint of the mail service. |
-| `EMAIL_API_KEY` | Server-side credential for that endpoint. Never prefix it with `VITE_`. |
+| `EMAIL_FROM` | Sender mailbox, `address@domain` or `Name <address@domain>`. The address must be authenticated in SendGrid. |
+| `EMAIL_REPLY_TO` | Replies. Same mailbox shape as `EMAIL_FROM`. |
+| `EMAIL_API_URL` | HTTPS Mail Send endpoint. Defaults to `https://api.sendgrid.com/v3/mail/send`. |
+| `EMAIL_API_KEY` | Server-side SendGrid API key. Never prefix it with `VITE_`. |
+| `EMAIL_SANDBOX` | Unset or any value other than `0` keeps sandbox mode on. Set `0` only when mail should actually be delivered. |
 | `PUBLIC_BASE_URL` | Public site origin used in unsubscribe links. |
 | `EMAIL_UNSUBSCRIBE_SECRET` | HMAC secret for unsubscribe links. |
 
