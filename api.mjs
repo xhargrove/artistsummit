@@ -91,6 +91,27 @@ function httpsUrl(value, required) {
   }
 }
 
+function instagramUrl(value) {
+  if (value == null || value === "") return "";
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed.length > 200) return null;
+  const handle = trimmed.replace(/^@/, "");
+  if (/^[A-Za-z0-9._]{1,30}$/.test(handle)) return `https://www.instagram.com/${handle}/`;
+  try {
+    const url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+    const host = url.hostname.replace(/^www\./, "");
+    const name = url.pathname.split("/").filter(Boolean)[0] || "";
+    if (url.protocol !== "https:" || host !== "instagram.com" || !/^[A-Za-z0-9._]{1,30}$/.test(name)) {
+      return null;
+    }
+    return `https://www.instagram.com/${name}/`;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveApplication(db, data) {
   const stageName = typeof data?.stageName === "string" ? data.stageName.trim() : "";
   const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
@@ -98,6 +119,7 @@ export async function saveApplication(db, data) {
   const city = typeof data?.city === "string" ? data.city.trim() : "";
   const streamingUrl = httpsUrl(data?.streamingUrl, true);
   const epkUrl = httpsUrl(data?.epkUrl, false);
+  const instagram = instagramUrl(data?.instagram);
   if (
     !stageName ||
     stageName.length > 90 ||
@@ -108,21 +130,23 @@ export async function saveApplication(db, data) {
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
     !streamingUrl ||
     epkUrl == null ||
+    instagram == null ||
     data?.consent !== true
   )
     return false;
   const now = new Date().toISOString();
   await db.prepare(
-    `INSERT INTO applications(email,stage_name,role,city,streaming_url,epk_url,status,consent_at,updated_at)
-     VALUES(?,?,?,?,?,?,'received',?,?)
+    `INSERT INTO applications(email,stage_name,role,city,streaming_url,epk_url,instagram_url,status,consent_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,'received',?,?)
      ON CONFLICT(email) DO UPDATE SET
        stage_name=excluded.stage_name,
        role=excluded.role,
        city=excluded.city,
        streaming_url=excluded.streaming_url,
        epk_url=excluded.epk_url,
+       instagram_url=excluded.instagram_url,
        consent_at=excluded.consent_at,
        updated_at=excluded.updated_at`,
-  ).run(email, stageName, role, city, streamingUrl, epkUrl || null, now, now);
+  ).run(email, stageName, role, city, streamingUrl, epkUrl || null, instagram || null, now, now);
   return true;
 }

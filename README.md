@@ -28,7 +28,7 @@ This independent development edition uses the artwork, layout, schedule and form
 
 `npm start` runs the portable API (`server.mjs`) without Vite. The browser contract is unchanged: `POST /api/signup` with JSON `{ name, email, tickets, updates }` and `Content-Type: application/json`. The response is only `{ "ok": true }` or `{ "ok": false }`. There is no route that lists subscribers.
 
-The same process can serve the built site when `STATIC_DIR` points at `dist`. A host is not selected. Use one of these layouts when one is chosen:
+The same process can serve the built site when `STATIC_DIR` points at `dist`. Public hosting uses Vercel: the Vite build is the site, and `api/index.mjs` runs the same Node handlers. Set `SUPABASE_DIRECT_URL` to the Supabase transaction pooler so the host can reach Postgres over IPv4. Keep `EMAIL_PROVIDER=dry_run` until SendGrid is ready. Leave checkout unpublished until an organizer enters real ticket terms.
 
 - One Node process on a machine with a persistent disk. Set `HOST=0.0.0.0`, `PORT` from the platform, `DATABASE_PATH` on that disk, and `STATIC_DIR=dist` after `npm run build`.
 - Static hosting for `dist`, with that host proxying `/api` to this process. Set `ALLOWED_ORIGINS` to the public site origin. Keep the SQLite file on persistent storage. An ephemeral serverless disk will drop signups on restart.
@@ -76,9 +76,13 @@ Sample messages, with no prices or on-sale times:
 - Ticket alert: “You asked for an email when Artist Summit tickets go on sale. This message does not reserve a ticket.”
 - Schedule update: Friday at Josephine Lounge, time to be announced; Saturday panels at Ours Studios, 1 PM–6 PM ET; Sunday special event, venue and time to be announced; Artist Showcase at Smith’s Olde Bar, date and time to be announced and kept separate from Sunday.
 
+## Admin dashboard
+
+Open `/admin` and sign in with `TICKETING_ADMIN_SECRET`, or with a named account created by the super administrator. The dashboard reads stored signups, applications, orders, expenses, and first-party page views. It does not invent visitors, revenue, open rates, or demographics. Stripe, Google Analytics, and accounting stay marked disconnected until those services are actually connected. Checkout refunds recorded here update the local order. They do not charge or refund a card. `/organizer` still edits ticket drafts.
+
 ## Ticket checkout
 
-Waitlist mode stays on until both `CHECKOUT_PASSES` and `PAYMENTS_WEBHOOK_SECRET` are set. The repository does not include an approved price or capacity. `CHECKOUT_PASSES` is a JSON array supplied by the organizer:
+Waitlist mode stays on until an organizer publishes a ticket, or until both `CHECKOUT_PASSES` and `PAYMENTS_WEBHOOK_SECRET` are set. Open `/organizer` and sign in with `TICKETING_ADMIN_SECRET`. Each event starts as a draft with any confirmed venue already filled in. Price, capacity, and ticket info stay blank until the organizer enters them. Publish requires a venue, ticket name, price, capacity, and info. The public tickets section then shows that event. Unpublish returns it to draft. The repository does not include an approved price or capacity. `CHECKOUT_PASSES` is a JSON array supplied by the organizer:
 
 ```json
 [{ "id": "pass-id", "name": "Pass name", "currency": "usd", "unitAmount": 0, "capacity": 0 }]

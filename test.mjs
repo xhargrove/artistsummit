@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openDB, save } from "./api.mjs";
 import { BODY_LIMIT, createSignupServer, loadLocalEnv } from "./server.mjs";
 import { signWebhook } from "./checkout.mjs";
+import { qrMatrix } from "./qr.mjs";
 import {
   createLiveSender,
   createMailProvider,
@@ -551,6 +552,7 @@ test("artist applications stay closed and never list emails", async () => {
     role: "dj",
     city: "Atlanta",
     streamingUrl: "https://example.org/night-set",
+    instagram: "@nightset",
     epkUrl: "",
     consent: true,
   };
@@ -579,11 +581,12 @@ test("artist applications stay closed and never list emails", async () => {
       body: JSON.stringify({ ...application, stageName: "Night Set Two" }),
     });
     assert.equal(again.status, 200);
-    const row = await db.prepare("SELECT email, stage_name, role, status FROM applications").get();
+    const row = await db.prepare("SELECT email, stage_name, role, status, instagram_url FROM applications").get();
     assert.equal(row.email, "apply@example.org");
     assert.equal(row.stage_name, "Night Set Two");
     assert.equal(row.role, "dj");
     assert.equal(row.status, "received");
+    assert.equal(row.instagram_url, "https://www.instagram.com/nightset/");
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM applications").get()).n, 1);
     const bad = await fetch(`${origin}/api/applications`, {
       method: "POST",
@@ -591,7 +594,198 @@ test("artist applications stay closed and never list emails", async () => {
       body: JSON.stringify({ ...application, email: "not-an-email" }),
     });
     assert.equal(bad.status, 400);
+    const badInstagram = await fetch(`${origin}/api/applications`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ ...application, email: "other@example.org", instagram: "https://example.org/not-instagram" }),
+    });
+    assert.equal(badInstagram.status, 400);
     const listed = await fetch(`${origin}/api/applications`).then((r) => r.text());
     assert.equal(listed.includes("apply@example.org"), false);
   });
+});
+
+test("organizer can save and publish a ticket without exposing drafts", async () => {
+  const secret = "organizer-test-secret";
+  await withServer({ ticketingSecret: secret, checkoutBaseUrl: "http://127.0.0.1:9" }, async ({ origin }) => {
+    const denied = await fetch(`${origin}/api/organizer/tickets`);
+    assert.equal(denied.status, 401);
+    const login = await fetch(`${origin}/api/organizer/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ secret }),
+    });
+    assert.equal(login.status, 200);
+    const headers = {
+      "Content-Type": "application/json",
+      Origin: origin,
+      "X-Artist-Summit-Admin": secret,
+    };
+    const drafts = await fetch(`${origin}/api/organizer/tickets`, { headers }).then((r) => r.json());
+    assert.equal(drafts.tickets.length, 4);
+    assert.equal(drafts.tickets.every((ticket) => ticket.published === false), true);
+    assert.equal(drafts.tickets.find((ticket) => ticket.id === "sunday").venueName, "");
+    const saved = await fetch(`${origin}/api/organizer/tickets/friday`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        title: "Josephine Lounge",
+        venueName: "Josephine Lounge",
+        venueAddress: "3277 Buford Highway NE, Brookhaven, GA 30329",
+        eventDate: "2027-01-15",
+        eventTime: "",
+        ticketName: "Friday admission",
+        price: "25.00",
+        capacity: 2,
+        info: "Test listing for organizer publish.",
+      }),
+    });
+    assert.equal(saved.status, 200);
+    const before = await fetch(`${origin}/api/offers`).then((r) => r.json());
+    assert.deepEqual(before, { checkout: false, passes: [] });
+    const published = await fetch(`${origin}/api/organizer/tickets/friday/publish`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(published.status, 200);
+    const offers = await fetch(`${origin}/api/offers`).then((r) => r.json());
+    assert.equal(offers.checkout, true);
+    assert.equal(offers.passes[0].id, "friday");
+    assert.equal(offers.passes[0].unitAmount, 2500);
+    assert.equal(offers.passes[0].venueName, "Josephine Lounge");
+    const hidden = await fetch(`${origin}/api/organizer/tickets/sunday/publish`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(hidden.status, 400);
+    const unpublished = await fetch(`${origin}/api/organizer/tickets/friday/unpublish`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(unpublished.status, 200);
+    const after = await fetch(`${origin}/api/offers`).then((r) => r.json());
+    assert.deepEqual(after, { checkout: false, passes: [] });
+  });
+});
+
+test("admin dashboard uses stored records and stays closed without a session", async () => {
+  const secret = "admin-dashboard-secret";
+  await withServer({ ticketingSecret: secret }, async ({ origin, db }) => {
+    assert.equal((await fetch(`${origin}/api/admin/overview`)).status, 401);
+    assert.equal((await fetch(`${origin}/api/signups`)).status, 404);
+    await fetch(`${origin}/api/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ name: "Dash", email: "dash@example.org", tickets: true, updates: true }),
+    });
+    const visit = await fetch(`${origin}/api/visit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ path: "/", device: "desktop", referrerHost: "" }),
+    });
+    assert.equal(visit.status, 200);
+    const login = await fetch(`${origin}/api/admin/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ secret }),
+    });
+    assert.equal(login.status, 200);
+    const session = await login.json();
+    const headers = { "X-Artist-Summit-Session": session.token, Origin: origin };
+    const overview = await fetch(`${origin}/api/admin/overview`, { headers }).then((r) => r.json());
+    assert.equal(overview.registrations, 1);
+    assert.equal(overview.visitors, 1);
+    assert.equal(overview.uniqueVisitors, 1);
+    assert.equal(overview.ticketSales, 0);
+    assert.equal(overview.grossRevenueCents, 0);
+    assert.equal(overview.expensesCents, 0);
+    const created = await fetch(`${origin}/api/admin/users`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "staff@example.org",
+        name: "Door",
+        role: "staff",
+        password: "twelve-chars!",
+      }),
+    });
+    assert.equal(created.status, 200);
+    const staffLogin = await fetch(`${origin}/api/admin/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: "staff@example.org", password: "twelve-chars!" }),
+    });
+    const staff = await staffLogin.json();
+    const denied = await fetch(`${origin}/api/admin/finance`, {
+      headers: { "X-Artist-Summit-Session": staff.token },
+    });
+    assert.equal(denied.status, 403);
+    const expense = await fetch(`${origin}/api/admin/expenses`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ category: "Venue", amount: "10.00", incurredOn: "2026-12-22", note: "Recorded cost" }),
+    });
+    assert.equal(expense.status, 200);
+    const finance = await fetch(`${origin}/api/admin/finance`, { headers }).then((r) => r.json());
+    assert.equal(finance.summary.expensesCents, 1000);
+    assert.equal(finance.summary.netProfitCents, -1000);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM page_views").get()).n, 1);
+  });
+});
+
+test("admission QR keeps finder patterns and check-in records attendance", async () => {
+  const matrix = qrMatrix("AS-0123456789ABCDEF");
+  assert.ok(matrix.length >= 21);
+  assert.equal(matrix[0][0], 1);
+  assert.equal(matrix[0][6], 1);
+  assert.equal(matrix[6][0], 1);
+  assert.equal(matrix[2][2], 1);
+  const secret = "admin-checkin-secret";
+  await withServer({ ticketingSecret: secret }, async ({ origin, db }) => {
+    await db.prepare(
+      "INSERT INTO orders(id, pass_id, currency, unit_amount, status) VALUES(?, ?, ?, ?, 'paid')",
+    ).run("ord_aaaaaaaaaaaaaaaaaaaaaaaa", "friday", "usd", 1000);
+    await db.prepare(
+      "INSERT INTO admissions(code, order_id, status, issued_at) VALUES(?, ?, 'active', ?)",
+    ).run("AS-0123456789ABCDEF", "ord_aaaaaaaaaaaaaaaaaaaaaaaa", new Date().toISOString());
+    const login = await fetch(`${origin}/api/admin/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ secret }),
+    });
+    const session = await login.json();
+    const headers = {
+      "Content-Type": "application/json",
+      Origin: origin,
+      "X-Artist-Summit-Session": session.token,
+    };
+    const tickets = await fetch(`${origin}/api/admin/tickets`, { headers }).then((r) => r.json());
+    assert.equal(tickets.activePasses, 1);
+    assert.equal(tickets.checkedIn, 0);
+    assert.match(tickets.admissions[0].qr, /<svg/);
+    const checked = await fetch(`${origin}/api/admin/checkin`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ code: "AS-0123456789ABCDEF" }),
+    });
+    assert.equal(checked.status, 200);
+    const after = await fetch(`${origin}/api/admin/tickets`, { headers }).then((r) => r.json());
+    assert.equal(after.checkedIn, 1);
+  });
+});
+
+test("built pages fall back to the site shell for admin and organizer routes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "artist-summit-static-"));
+  writeFileSync(join(dir, "index.html"), "<!doctype html><title>Artist Summit</title>");
+  mkdirSync(join(dir, "assets"));
+  await withServer({ staticDir: dir }, async ({ origin }) => {
+    const admin = await fetch(`${origin}/admin`);
+    const organizer = await fetch(`${origin}/organizer`);
+    const missing = await fetch(`${origin}/assets/missing.js`);
+    assert.equal(admin.status, 200);
+    assert.match(await admin.text(), /Artist Summit/);
+    assert.equal(organizer.status, 200);
+    assert.equal(missing.status, 404);
+  });
+  rmSync(dir, { recursive: true, force: true });
 });

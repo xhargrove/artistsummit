@@ -83,6 +83,12 @@ type Offer = {
   currency: string;
   unitAmount: number;
   remaining: number;
+  eventTitle?: string;
+  venueName?: string;
+  venueAddress?: string;
+  eventDate?: string;
+  eventTime?: string;
+  info?: string;
 };
 function money(pass: Offer) {
   return new Intl.NumberFormat("en-US", {
@@ -99,6 +105,7 @@ export default function Summit({ link }: { link: string }) {
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [buying, setBuying] = useState("");
   const [applicationsOpen, setApplicationsOpen] = useState(false);
+  const [announcements, setAnnouncements] = useState<{ id: string; kind: string; title: string; body: string }[]>([]);
   const [applyStatus, setApplyStatus] = useState("");
   const ticket = mode === "tickets";
   const perform = mode === "perform";
@@ -112,6 +119,28 @@ export default function Summit({ link }: { link: string }) {
       .catch(() => {
         if (!gone) setOffers([]);
       });
+    const visitorId = localStorage.getItem("artist-summit-visitor") || "";
+    fetch("/api/visit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        visitorId,
+        path: location.pathname || "/",
+        referrerHost: document.referrer ? new URL(document.referrer).host : "",
+        device: matchMedia("(max-width: 760px)").matches ? "mobile" : "desktop",
+      }),
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (data?.visitorId) localStorage.setItem("artist-summit-visitor", data.visitorId);
+      })
+      .catch(() => {});
+    fetch("/api/content")
+      .then((response) => response.json())
+      .then((data) => {
+        if (!gone && Array.isArray(data?.blocks)) setAnnouncements(data.blocks);
+      })
+      .catch(() => {});
     fetch("/api/applications")
       .then((response) => response.json())
       .then((data) => {
@@ -141,10 +170,11 @@ export default function Summit({ link }: { link: string }) {
   async function checkout(passId: string) {
     setBuying(passId);
     try {
+      const promo = (document.getElementById(`promo-${passId}`) as HTMLInputElement | null)?.value || "";
       const response = await fetch("/api/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passId }),
+        body: JSON.stringify({ passId, promoCode: promo }),
       });
       const data = await response.json();
       if (!response.ok || !data.url) throw Error();
@@ -181,6 +211,14 @@ export default function Summit({ link }: { link: string }) {
         </button>
       </header>
       <main>
+        {announcements
+          .filter((block) => block.kind === "announcement" || block.kind === "banner")
+          .map((block) => (
+            <aside key={block.id} className="site-banner">
+              <strong>{block.title}</strong>
+              <p>{block.body}</p>
+            </aside>
+          ))}
         <article>
           <b>
             <svg
@@ -302,10 +340,22 @@ export default function Summit({ link }: { link: string }) {
             <div className="passes">
               {onSale.map((pass) => (
                 <div key={pass.id}>
-                  <h3>{pass.name}</h3>
+                  <h3>{pass.eventTitle || pass.name}</h3>
                   <p>
-                    {money(pass)} · {pass.remaining} remaining
+                    {pass.name} · {money(pass)} · {pass.remaining} remaining
                   </p>
+                  {(pass.eventDate || pass.eventTime) && (
+                    <p>
+                      {[pass.eventDate, pass.eventTime].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
+                  {pass.venueName && <p>{pass.venueName}</p>}
+                  {pass.venueAddress && <address>{pass.venueAddress}</address>}
+                  {pass.info && <p>{pass.info}</p>}
+                  <label>
+                    Promo code
+                    <input id={`promo-${pass.id}`} />
+                  </label>
                   <button
                     disabled={pass.remaining < 1 || buying === pass.id}
                     onClick={() => checkout(pass.id)}
@@ -339,6 +389,9 @@ export default function Summit({ link }: { link: string }) {
                 ? "Artists and DJs can sign up for the showcase at Smith’s Olde Bar. A signup is not a booking."
                 : "Showcase submissions are not open yet. Sign up for event news to hear when applications open.",
             ],
+            ...announcements
+              .filter((block) => block.kind === "faq")
+              .map((block) => [block.title, block.body] as [string, string]),
           ].map(([q, a]) => (
             <details key={q}>
               <summary>{q}</summary>
@@ -349,6 +402,7 @@ export default function Summit({ link }: { link: string }) {
       </main>
       <footer>
         <Logo />
+        <a href="/admin">Admin</a>
         <a href="#">Back to top ↑</a>
       </footer>
       <dialog ref={modal} aria-labelledby="heading">
@@ -418,6 +472,7 @@ export default function Summit({ link }: { link: string }) {
                       role: f.get("role"),
                       city: f.get("city"),
                       streamingUrl: f.get("streamingUrl"),
+                      instagram: f.get("instagram"),
                       epkUrl: f.get("epkUrl"),
                       consent: f.has("consent"),
                     }),
@@ -431,8 +486,8 @@ export default function Summit({ link }: { link: string }) {
             >
               <p>
                 Sign up as an artist or DJ for the showcase at Smith’s Olde Bar.
-                We store your stage name, email, city, links, and consent. The
-                signup list is not published.
+                We store your stage name, email, city, Instagram, links, and
+                consent. The signup list is not published.
               </p>
               <label>
                 Stage name
@@ -469,6 +524,15 @@ export default function Summit({ link }: { link: string }) {
                   name="streamingUrl"
                   placeholder="https://"
                   maxLength={500}
+                />
+              </label>
+              <label>
+                Instagram, optional
+                <input
+                  name="instagram"
+                  placeholder="@name or https://instagram.com/name"
+                  maxLength={200}
+                  autoComplete="off"
                 />
               </label>
               <label>

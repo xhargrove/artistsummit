@@ -63,12 +63,29 @@ CREATE TABLE IF NOT EXISTS applications (
   city TEXT NOT NULL,
   streaming_url TEXT NOT NULL,
   epk_url TEXT,
+  instagram_url TEXT,
   status TEXT NOT NULL,
   consent_at TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS applications_status ON applications(status);
+ALTER TABLE applications ADD COLUMN IF NOT EXISTS instagram_url TEXT;
+
+CREATE TABLE IF NOT EXISTS ticket_listings (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  venue_name TEXT NOT NULL,
+  venue_address TEXT NOT NULL,
+  event_date TEXT NOT NULL,
+  event_time TEXT NOT NULL,
+  ticket_name TEXT NOT NULL,
+  unit_amount INTEGER NOT NULL,
+  capacity INTEGER NOT NULL,
+  info TEXT NOT NULL,
+  published INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
 
 ALTER TABLE signups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE outbox ENABLE ROW LEVEL SECURITY;
@@ -76,5 +93,9 @@ ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE payment_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE applications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ticket_listings ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE signups, outbox, orders, admissions, payment_events, applications FROM anon, authenticated;
+REVOKE ALL ON TABLE signups, outbox, orders, admissions, payment_events, applications, ticket_listings FROM anon, authenticated;
+
+-- Back-office tables are created by the Node server on startup (office.mjs).
+-- Public API roles must not read them.

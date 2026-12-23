@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { qrSvg } from "./qr.mjs";
 
 const idPattern = /^[a-z0-9-]{1,40}$/;
 
@@ -52,19 +53,34 @@ export async function listOffers(db, catalog) {
       currency: pass.currency,
       unitAmount: pass.unitAmount,
       remaining: Math.max(0, pass.capacity - (await soldCount(db, pass.id))),
+      eventTitle: pass.eventTitle || "",
+      venueName: pass.venueName || "",
+      venueAddress: pass.venueAddress || "",
+      eventDate: pass.eventDate || "",
+      eventTime: pass.eventTime || "",
+      info: pass.info || "",
     });
   }
   return offers;
 }
 
-export async function createCheckout(db, catalog, passId) {
+export async function createCheckout(db, catalog, passId, promoCode = "") {
   const pass = catalog.find((item) => item.id === passId);
   if (!pass) return { error: 400 };
   if ((await soldCount(db, pass.id)) >= pass.capacity) return { error: 409 };
+  let discount = 0;
+  let code = null;
+  const wanted = typeof promoCode === "string" ? promoCode.trim().toUpperCase() : "";
+  if (wanted) {
+    const promo = await db.prepare("SELECT * FROM promo_codes WHERE code = ? AND active = 1").get(wanted);
+    if (!promo) return { error: 400 };
+    discount = Math.round((pass.unitAmount * promo.percent_off) / 100);
+    code = promo.code;
+  }
   const id = `ord_${randomBytes(12).toString("hex")}`;
   await db.prepare(
-    "INSERT INTO orders(id, pass_id, currency, unit_amount, status) VALUES(?, ?, ?, ?, 'pending')",
-  ).run(id, pass.id, pass.currency, pass.unitAmount);
+    "INSERT INTO orders(id, pass_id, currency, unit_amount, status, discount_cents, promo_code) VALUES(?, ?, ?, ?, 'pending', ?, ?)",
+  ).run(id, pass.id, pass.currency, pass.unitAmount, discount, code);
   return { order: await db.prepare("SELECT * FROM orders WHERE id = ?").get(id), pass };
 }
 
@@ -185,7 +201,8 @@ ${body}
 }
 
 export function checkoutPage(order, pass) {
-  const amount = `${order.currency.toUpperCase()} ${(order.unit_amount / 100).toFixed(2)}`;
+  const charged = Math.max(0, order.unit_amount - (order.discount_cents || 0));
+  const amount = `${order.currency.toUpperCase()} ${(charged / 100).toFixed(2)}`;
   if (order.status !== "pending") {
     return page("Checkout", `<p role="status">This checkout is ${esc(order.status)}. No new payment was started.</p>`);
   }
@@ -205,7 +222,7 @@ export function checkoutPage(order, pass) {
 export function resultPage(status) {
   if (!status) return page("Order", `<p role="status">That order was not found.</p>`);
   const copy = {
-    paid: `Payment confirmed. Pass ${esc(status.passCode || "")}.`,
+    paid: `Payment confirmed. Pass ${esc(status.passCode || "")}.${status.passCode ? qrSvg(status.passCode) : ""}`,
     pending: "Payment is not confirmed. Opening this page does not complete an order.",
     cancelled: "Checkout was cancelled. No pass was issued.",
     refunded: "This payment was refunded. The pass is no longer valid.",

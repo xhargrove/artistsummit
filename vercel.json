@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api?__path=:path*" },
+    { "source": "/mock-checkout/:id", "destination": "/api?__path=mock-checkout/:id" },
+    { "source": "/tickets/result", "destination": "/api?__path=tickets-result" },
+    { "source": "/admin", "destination": "/index.html" },
+    { "source": "/organizer", "destination": "/index.html" }
+  ]
+}
