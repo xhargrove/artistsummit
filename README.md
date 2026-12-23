@@ -74,7 +74,7 @@ Sample messages, with no prices or on-sale times:
 - Ticket confirmation: “You’re signed up for ticket alerts. This does not reserve a ticket. No price or on-sale time is included because those details are not confirmed.”
 - Event-update confirmation: “You’re signed up for event updates about the schedule, speakers and showcase.”
 - Ticket alert: “You asked for an email when Artist Summit tickets go on sale. This message does not reserve a ticket.”
-- Schedule update: Friday at Josephine Lounge, time to be announced; Saturday panels at Ours Studios, 1 PM–6 PM ET; Sunday special event, venue and time to be announced; Artist Showcase at Smith’s Olde Bar, date and time to be announced and kept separate from Sunday.
+- Schedule update: Friday Welcome to Atlanta at Josephine Lounge, 6 PM–2 AM ET; Saturday panels at Ours Studios, 1 PM–6 PM ET; Sunday special event, venue and time to be announced; Artist Showcase at Smith’s Olde Bar, date and time to be announced and kept separate from Sunday.
 
 ## Admin dashboard
 

@@ -20,15 +20,18 @@ export type ProgramEvent = {
   /** Featured events stay out of the day grid. */
   featured: boolean;
   partner?: string;
+  contactName?: string;
+  contactPhone?: string;
+  performanceNote?: string;
 };
 
 export const events: ProgramEvent[] = [
   {
     id: "friday",
-    title: "Josephine Lounge",
+    title: "Welcome to Atlanta",
     date: "2027-01-15",
-    startUtc: null,
-    endUtc: null,
+    startUtc: "2027-01-15T23:00:00Z",
+    endUtc: "2027-01-16T07:00:00Z",
     venueName: "Josephine Lounge",
     address: {
       line: "3277 Buford Highway NE",
@@ -37,6 +40,9 @@ export const events: ProgramEvent[] = [
       postalCode: "30329",
     },
     featured: false,
+    contactName: "DJ3",
+    contactPhone: "316-214-2436",
+    performanceNote: "Performance slots available for Welcome to Atlanta.",
   },
   {
     id: "saturday-panels",
@@ -200,7 +206,13 @@ export function venueAnswers(list = events) {
     .map((event) => {
       const day = weekday(event.date!);
       if (event.address && event.startUtc && event.endUtc) {
-        return `${day}’s panels run from ${clock(event.startUtc)} to ${clock(event.endUtc)} ET at ${event.venueName} in ${event.address.city}.`;
+        if (event.id === "saturday-panels") {
+          return `${day}’s panels run from ${clock(event.startUtc)} to ${clock(event.endUtc)} ET at ${event.venueName} in ${event.address.city}.`;
+        }
+        if (event.id === "friday") {
+          return `${day}’s ${event.title} runs from ${clock(event.startUtc)} to ${clock(event.endUtc)} ET at ${event.venueName} in ${event.address.city}.`;
+        }
+        return `${day} runs from ${clock(event.startUtc)} to ${clock(event.endUtc)} ET at ${event.venueName} in ${event.address.city}.`;
       }
       if (event.address && event.venueName) {
         return `${day} is at ${event.venueName} in ${event.address.city}.`;

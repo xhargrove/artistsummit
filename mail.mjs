@@ -42,7 +42,7 @@ export const samples = {
   venueUpdate: {
     subject: "Artist Summit schedule update",
     text: [
-      "Friday, January 15, 2027: Josephine Lounge, 3277 Buford Highway NE, Brookhaven, GA 30329. Time to be announced.",
+      "Friday, January 15, 2027: Welcome to Atlanta at Josephine Lounge, 3277 Buford Highway NE, Brookhaven, GA 30329, 6 PM–2 AM ET.",
       "Saturday, January 16, 2027: panels at Ours Studios, 5311 Dividend Dr, Decatur, GA 30035, 1 PM–6 PM ET.",
       "Sunday, January 17, 2027: special event. Venue and time to be announced.",
       "Artist Showcase with Coalition DJs: Smith’s Olde Bar, 1578 Piedmont Ave NE, Atlanta, GA 30324. Date and time to be announced. This showcase is separate from Sunday.",

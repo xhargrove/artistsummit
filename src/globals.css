@@ -158,6 +158,14 @@ footer {
 section {
   padding: 70px var(--pad);
 }
+#about p {
+  max-width: 46rem;
+  line-height: 1.55;
+  margin: 0 0 1.1em;
+}
+#about p:last-child {
+  margin-bottom: 0;
+}
 h2 {
   font-size: clamp(44px, 6vw, 96px);
 }
@@ -331,6 +339,21 @@ h3 {
   font: normal clamp(28px, 2.55vw, 48px)/1.15 Anton;
   text-transform: uppercase;
   margin: 18px 0 12px;
+}
+.days .venue {
+  font-weight: bold;
+  margin: 0 0 8px;
+}
+.days .slots {
+  margin: 12px 0 0;
+  max-width: none;
+  font-size: 16px;
+  line-height: 1.45;
+  color: #ddd;
+}
+.days .slots a {
+  color: var(--gold);
+  text-underline-offset: 4px;
 }
 .days address,
 .showcase address {

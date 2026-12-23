@@ -558,9 +558,6 @@ export default function Admin() {
                   {row.role} · {row.city} · {row.status}
                 </p>
                 <p>{row.email}</p>
-                <p>
-                  <a href={row.streaming_url}>{row.streaming_url}</a>
-                </p>
                 <p>Signup is not a booking. Payment is not collected for showcase signups.</p>
                 {(data?.notes || [])
                   .filter((note: any) => note.email === row.email)

@@ -19,10 +19,6 @@ const sessions = [
     "Hear how DJs, managers and artists decide which records to champion and how to get yours heard.",
   ],
   [
-    "Workshops",
-    "Bring a track and work through a release plan, from the first DJ pitch to the follow-up after launch.",
-  ],
-  [
     "Artist Showcase",
     "See independent artists perform at Smith’s Olde Bar in conjunction with Coalition DJs. Performance opportunities and submission details will be posted here.",
   ],
@@ -264,11 +260,24 @@ export default function Summit({ link }: { link: string }) {
           <b>01 / About</b>
           <h2>Inside the summit</h2>
           <p>
-            How do you get a DJ to play your record? What happens after that
-            first spin? Artist Summit brings Atlanta’s music community together
-            to answer questions like these, share new music and make
-            introductions in person.
+            The Artist Summit is an extension of the DJ Power Summit (DPS),
+            created to bridge the gap between independent artists and the music
+            industry's most influential decision-makers.
           </p>
+          <p>
+            Built on the foundation of DJ culture, artist development, music
+            discovery, and industry relationships, the Artist Summit provides a
+            dedicated platform for emerging and established artists to showcase
+            their talent, expand their networks, gain industry knowledge, and
+            create meaningful opportunities for career advancement.
+          </p>
+          <p>
+            Through live performances, educational panels, strategic networking,
+            and direct engagement with DJs, producers, executives, and industry
+            professionals, we empower artists with the knowledge, connections,
+            and exposure necessary to navigate an evolving music business.
+          </p>
+          <p>Our mission is simple: to turn independent talent into industry opportunity.</p>
         </section>
         <section id="events">
           <b>02 / Events</b>
@@ -282,7 +291,19 @@ export default function Summit({ link }: { link: string }) {
                 <div key={event.id}>
                   <b>{event.date ? dayHeading(event.date) : "Date to be announced"}</b>
                   <h3>{event.title}</h3>
+                  {event.venueName && !event.title.includes(event.venueName) && (
+                    <div className="venue">{event.venueName}</div>
+                  )}
                   <div>{timeLabel(event)}</div>
+                  {event.performanceNote && <p className="slots">{event.performanceNote}</p>}
+                  {event.contactName && event.contactPhone && (
+                    <p className="slots">
+                      Contact {event.contactName}{" "}
+                      <a href={`tel:+1${event.contactPhone.replaceAll("-", "")}`}>
+                        {event.contactPhone}
+                      </a>
+                    </p>
+                  )}
                   {address && directions && (
                     <>
                       <address>{address}</address>
@@ -386,8 +407,8 @@ export default function Summit({ link }: { link: string }) {
             [
               "How can I perform?",
               applicationsOpen
-                ? "Artists and DJs can sign up for the showcase at Smith’s Olde Bar. A signup is not a booking."
-                : "Showcase submissions are not open yet. Sign up for event news to hear when applications open.",
+                ? "Performance slots are available for Welcome to Atlanta on Friday at Josephine Lounge. Contact DJ3 at 316-214-2436. Artists and DJs can also sign up for the showcase at Smith’s Olde Bar. A signup is not a booking."
+                : "Performance slots are available for Welcome to Atlanta on Friday at Josephine Lounge. Contact DJ3 at 316-214-2436. Showcase submissions are not open yet. Sign up for event news to hear when applications open.",
             ],
             ...announcements
               .filter((block) => block.kind === "faq")
@@ -471,7 +492,6 @@ export default function Summit({ link }: { link: string }) {
                       email: f.get("email"),
                       role: f.get("role"),
                       city: f.get("city"),
-                      streamingUrl: f.get("streamingUrl"),
                       instagram: f.get("instagram"),
                       epkUrl: f.get("epkUrl"),
                       consent: f.has("consent"),
@@ -486,8 +506,8 @@ export default function Summit({ link }: { link: string }) {
             >
               <p>
                 Sign up as an artist or DJ for the showcase at Smith’s Olde Bar.
-                We store your stage name, email, city, Instagram, links, and
-                consent. The signup list is not published.
+                We store your stage name, email, city, Instagram, optional EPK
+                link, and consent. The signup list is not published.
               </p>
               <label>
                 Stage name
@@ -515,16 +535,6 @@ export default function Summit({ link }: { link: string }) {
               <label>
                 City
                 <input required name="city" maxLength={80} />
-              </label>
-              <label>
-                Streaming link
-                <input
-                  required
-                  type="url"
-                  name="streamingUrl"
-                  placeholder="https://"
-                  maxLength={500}
-                />
               </label>
               <label>
                 Instagram, optional

@@ -3,11 +3,11 @@ import { timingSafeEqual } from "node:crypto";
 export const EVENT_SEEDS = [
   {
     id: "friday",
-    title: "Josephine Lounge",
+    title: "Welcome to Atlanta",
     venueName: "Josephine Lounge",
     venueAddress: "3277 Buford Highway NE, Brookhaven, GA 30329",
     eventDate: "2027-01-15",
-    eventTime: "",
+    eventTime: "6 PM–2 AM ET",
   },
   {
     id: "saturday-panels",
@@ -109,8 +109,25 @@ function publicListing(row) {
 export async function ensureListings(db) {
   const now = new Date().toISOString();
   for (const seed of EVENT_SEEDS) {
-    const existing = await db.prepare("SELECT id FROM ticket_listings WHERE id = ?").get(seed.id);
-    if (existing) continue;
+    const existing = await db.prepare("SELECT id, title, event_time FROM ticket_listings WHERE id = ?").get(seed.id);
+    if (existing) {
+      if (seed.eventTime && !existing.event_time) {
+        await db.prepare("UPDATE ticket_listings SET event_time = ?, updated_at = ? WHERE id = ? AND event_time = ''").run(
+          seed.eventTime,
+          now,
+          seed.id,
+        );
+      }
+      if (seed.id === "friday" && existing.title === "Josephine Lounge") {
+        await db.prepare("UPDATE ticket_listings SET title = ?, updated_at = ? WHERE id = ? AND title = ?").run(
+          seed.title,
+          now,
+          seed.id,
+          "Josephine Lounge",
+        );
+      }
+      continue;
+    }
     await db.prepare(
       `INSERT INTO ticket_listings(
         id, title, venue_name, venue_address, event_date, event_time,

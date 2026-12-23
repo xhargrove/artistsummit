@@ -117,7 +117,6 @@ export async function saveApplication(db, data) {
   const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
   const role = data?.role === "dj" || data?.role === "artist" ? data.role : "";
   const city = typeof data?.city === "string" ? data.city.trim() : "";
-  const streamingUrl = httpsUrl(data?.streamingUrl, true);
   const epkUrl = httpsUrl(data?.epkUrl, false);
   const instagram = instagramUrl(data?.instagram);
   if (
@@ -128,7 +127,6 @@ export async function saveApplication(db, data) {
     city.length > 80 ||
     email.length > 254 ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-    !streamingUrl ||
     epkUrl == null ||
     instagram == null ||
     data?.consent !== true
@@ -142,11 +140,10 @@ export async function saveApplication(db, data) {
        stage_name=excluded.stage_name,
        role=excluded.role,
        city=excluded.city,
-       streaming_url=excluded.streaming_url,
        epk_url=excluded.epk_url,
        instagram_url=excluded.instagram_url,
        consent_at=excluded.consent_at,
        updated_at=excluded.updated_at`,
-  ).run(email, stageName, role, city, streamingUrl, epkUrl || null, instagram || null, now, now);
+  ).run(email, stageName, role, city, "", epkUrl || null, instagram || null, now, now);
   return true;
 }

@@ -79,13 +79,17 @@ test("confirmed venues, unknown times, and the Saturday calendar", () => {
     assert.equal(destination, fullAddress(event.address));
   }
   const byId = Object.fromEntries(events.map((event) => [event.id, event]));
-  assert.equal(timeLabel(byId.friday), "Time to be announced");
+  assert.equal(byId.friday.title, "Welcome to Atlanta");
+  assert.equal(byId.friday.venueName, "Josephine Lounge");
+  assert.equal(byId.friday.contactName, "DJ3");
+  assert.equal(byId.friday.contactPhone, "316-214-2436");
+  assert.equal(timeLabel(byId.friday), "6 PM – 2 AM ET");
   assert.equal(timeLabel(byId.sunday), "Time and venue to be announced");
   assert.equal(timeLabel(byId.showcase), "Date and time to be announced");
   assert.equal(timeLabel(byId["saturday-panels"]), "1 PM – 6 PM ET");
   assert.deepEqual(
     events.filter(hasCalendar).map((event) => event.id),
-    ["saturday-panels"],
+    ["friday", "saturday-panels"],
   );
   assert.equal(dayCards().some((event) => event.id === "showcase"), false);
   assert.equal(featuredEvent()?.id, "showcase");
@@ -93,7 +97,10 @@ test("confirmed venues, unknown times, and the Saturday calendar", () => {
   assert.match(ics, /DTSTART:20270116T180000Z/);
   assert.match(ics, /DTEND:20270116T230000Z/);
   assert.match(ics, /LOCATION:5311 Dividend Dr\\, Decatur\\, GA 30035/);
-  assert.equal(toIcs(byId.friday), null);
+  const fridayIcs = toIcs(byId.friday);
+  assert.match(fridayIcs, /DTSTART:20270115T230000Z/);
+  assert.match(fridayIcs, /DTEND:20270116T070000Z/);
+  assert.match(fridayIcs, /SUMMARY:Welcome to Atlanta/);
   assert.equal(toIcs(byId.sunday), null);
   assert.equal(toIcs(byId.showcase), null);
   const href = calendarHref(byId["saturday-panels"]);
@@ -101,7 +108,10 @@ test("confirmed venues, unknown times, and the Saturday calendar", () => {
   const answers = Object.fromEntries(
     venueAnswers().map((item) => [item.q, item.a]),
   );
-  assert.match(answers["When and where is it?"], /Josephine Lounge in Brookhaven/);
+  assert.match(
+    answers["When and where is it?"],
+    /Friday’s Welcome to Atlanta runs from 6 PM to 2 AM ET at Josephine Lounge in Brookhaven/,
+  );
   assert.match(
     answers["When and where is it?"],
     /Saturday’s panels run from 1 PM to 6 PM ET at Ours Studios in Decatur/,
@@ -248,6 +258,7 @@ test("ticket launch, venue updates, opt-out and replay stay on the dry-run outbo
     ],
   );
   assert.equal(JSON.stringify(samples.ticketLaunch).includes("$"), false);
+  assert.match(samples.venueUpdate.text, /Welcome to Atlanta at Josephine Lounge/);
   assert.match(samples.venueUpdate.text, /Ours Studios/);
   assert.match(samples.venueUpdate.text, /separate from Sunday/);
 
@@ -551,7 +562,6 @@ test("artist applications stay closed and never list emails", async () => {
     email: "Apply@example.org",
     role: "dj",
     city: "Atlanta",
-    streamingUrl: "https://example.org/night-set",
     instagram: "@nightset",
     epkUrl: "",
     consent: true,
@@ -581,12 +591,13 @@ test("artist applications stay closed and never list emails", async () => {
       body: JSON.stringify({ ...application, stageName: "Night Set Two" }),
     });
     assert.equal(again.status, 200);
-    const row = await db.prepare("SELECT email, stage_name, role, status, instagram_url FROM applications").get();
+    const row = await db.prepare("SELECT email, stage_name, role, status, instagram_url, streaming_url FROM applications").get();
     assert.equal(row.email, "apply@example.org");
     assert.equal(row.stage_name, "Night Set Two");
     assert.equal(row.role, "dj");
     assert.equal(row.status, "received");
     assert.equal(row.instagram_url, "https://www.instagram.com/nightset/");
+    assert.equal(row.streaming_url, "");
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM applications").get()).n, 1);
     const bad = await fetch(`${origin}/api/applications`, {
       method: "POST",
@@ -625,6 +636,8 @@ test("organizer can save and publish a ticket without exposing drafts", async ()
     assert.equal(drafts.tickets.length, 4);
     assert.equal(drafts.tickets.every((ticket) => ticket.published === false), true);
     assert.equal(drafts.tickets.find((ticket) => ticket.id === "sunday").venueName, "");
+    assert.equal(drafts.tickets.find((ticket) => ticket.id === "friday").title, "Welcome to Atlanta");
+    assert.equal(drafts.tickets.find((ticket) => ticket.id === "friday").venueName, "Josephine Lounge");
     const saved = await fetch(`${origin}/api/organizer/tickets/friday`, {
       method: "PUT",
       headers,
