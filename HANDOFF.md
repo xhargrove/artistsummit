@@ -99,9 +99,9 @@ If `EMAIL_UNSUBSCRIBE_SECRET` is unset, local development writes `~/.artist-summ
 | `ALLOWED_ORIGINS` | empty | Comma-separated browser origins. Dev already allows the Vite origins |
 | `PUBLIC_BASE_URL` | unset | Public origin used in unsubscribe links. Required before live mail |
 | `EMAIL_PROVIDER` | `dry_run` | `live` only when from, reply-to, API key, secret, and base URL are all set |
-| `EMAIL_FROM`, `EMAIL_REPLY_TO` | unset | SendGrid-authenticated mailbox. `Name <address>` is accepted |
-| `EMAIL_API_URL` | SendGrid Mail Send v3 | Override only for another HTTPS SendGrid host |
-| `EMAIL_API_KEY` | unset | Server-side SendGrid key. Never prefix it with `VITE_` |
+| `EMAIL_FROM`, `EMAIL_REPLY_TO` | unset | Mailbox on a verified Resend domain. `Name <address>` is accepted |
+| `EMAIL_API_URL` | Resend Emails | Override only for another HTTPS Resend host |
+| `EMAIL_API_KEY` | unset | Server-side Resend key. Never prefix it with `VITE_` |
 | `EMAIL_SANDBOX` | on | Set `0` only when delivery should leave sandbox |
 | `EMAIL_UNSUBSCRIBE_SECRET` | local key file | Server-only |
 | `CHECKOUT_PASSES` | unset | JSON array of `{ id, name, currency, unitAmount, capacity }`. `id` matches `^[a-z0-9-]{1,40}$`. Currency is `usd`. `unitAmount` is integer cents and must be greater than 0. `capacity` is an integer greater than 0 |

@@ -46,8 +46,8 @@ Server settings are process environment variables. `npm start` and `npm run dev`
 | `STATIC_DIR` | `dist` on the temporary server | `dist` after `npm run build` |
 | `ALLOWED_ORIGINS` | Vite origins during `npm run dev` | Public site origin |
 | `PUBLIC_BASE_URL` | `http://127.0.0.1:8793` on the temporary server | Public origin, required before live mail |
-| `EMAIL_PROVIDER` | unset, so dry run | Stay `dry_run` until SendGrid is authenticated |
-| `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_API_KEY` | unset | Required before `live`. The API URL defaults to SendGrid Mail Send |
+| `EMAIL_PROVIDER` | unset, so dry run | Stay `dry_run` until Resend is authenticated |
+| `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_API_KEY` | unset | Required before `live`. The API URL defaults to Resend Emails |
 | `EMAIL_SANDBOX` | on whenever live is enabled | Set `0` only to deliver real mail |
 | `EMAIL_UNSUBSCRIBE_SECRET` | local key file for dev | Server-only secret before public use |
 | `CHECKOUT_PASSES` | unset on dev; synthetic JSON only on the temporary server | Unset until approved |

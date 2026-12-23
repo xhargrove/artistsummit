@@ -68,7 +68,7 @@ export function createMailProvider({ mode = "dry_run", send } = {}) {
   return { mode: "live", send };
 }
 
-export const SENDGRID_MAIL_URL = "https://api.sendgrid.com/v3/mail/send";
+export const RESEND_MAIL_URL = "https://api.resend.com/emails";
 
 export function parseMailbox(value) {
   const raw = String(value || "").trim();
@@ -79,18 +79,27 @@ export function parseMailbox(value) {
   return name ? { email, name } : { email };
 }
 
-export function sendGridPayload(message, { from, replyTo, sandbox = true }) {
-  const sender = parseMailbox(from);
-  const reply = parseMailbox(replyTo);
+export function formatMailbox(value) {
+  const parsed = parseMailbox(value);
+  if (!parsed) return null;
+  return parsed.name ? `${parsed.name} <${parsed.email}>` : parsed.email;
+}
+
+export function resendPayload(message, { from, replyTo }) {
+  const sender = formatMailbox(from);
+  const reply = formatMailbox(replyTo);
   const recipient = parseMailbox(message.to);
   if (!sender || !reply || !recipient) throw new Error("sender address is invalid");
   const payload = {
-    personalizations: [{ to: [recipient] }],
     from: sender,
+    to: [recipient.email],
     reply_to: reply,
     subject: message.subject,
-    content: [{ type: "text/plain", value: message.text }],
-    categories: ["artist-summit", message.preference].filter(Boolean),
+    text: message.text,
+    tags: [
+      { name: "source", value: "artist-summit" },
+      ...(message.preference ? [{ name: "preference", value: message.preference }] : []),
+    ],
   };
   if (message.listUnsubscribe) {
     payload.headers = {
@@ -98,32 +107,34 @@ export function sendGridPayload(message, { from, replyTo, sandbox = true }) {
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     };
   }
-  if (sandbox) payload.mail_settings = { sandbox_mode: { enable: true } };
   return payload;
 }
 
 export function createLiveSender({
   from,
   replyTo,
-  apiUrl = SENDGRID_MAIL_URL,
+  apiUrl = RESEND_MAIL_URL,
   apiKey,
   sandbox = true,
   fetchImpl = fetch,
 }) {
   return async function send(message) {
     if (!apiUrl.startsWith("https://")) throw new Error("sender URL must be https");
+    const payload = resendPayload(message, { from, replyTo });
+    if (sandbox) return { ok: true, dryRun: true, sandbox: true };
     const response = await fetchImpl(apiUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
+        "User-Agent": "artist-summit/1.0",
       },
-      body: JSON.stringify(sendGridPayload(message, { from, replyTo, sandbox })),
+      body: JSON.stringify(payload),
     });
-    if (response.status !== 202 && response.status !== 200) {
+    if (response.status !== 200) {
       throw new Error(`sender status ${response.status}`);
     }
-    return { ok: true, dryRun: false, sandbox, status: response.status };
+    return { ok: true, dryRun: false, sandbox: false, status: response.status };
   };
 }
 
@@ -132,7 +143,7 @@ export function senderSettings(env = process.env) {
     provider: env.EMAIL_PROVIDER || "dry_run",
     from: env.EMAIL_FROM || "",
     replyTo: env.EMAIL_REPLY_TO || "",
-    apiUrl: env.EMAIL_API_URL || SENDGRID_MAIL_URL,
+    apiUrl: env.EMAIL_API_URL || RESEND_MAIL_URL,
     apiKey: env.EMAIL_API_KEY || "",
     secret: env.EMAIL_UNSUBSCRIBE_SECRET || "",
     baseUrl: (env.PUBLIC_BASE_URL || "http://127.0.0.1:8787").replace(/\/$/, ""),

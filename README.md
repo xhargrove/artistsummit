@@ -28,7 +28,7 @@ This independent development edition uses the artwork, layout, schedule and form
 
 `npm start` runs the portable API (`server.mjs`) without Vite. The browser contract is unchanged: `POST /api/signup` with JSON `{ name, email, tickets, updates }` and `Content-Type: application/json`. The response is only `{ "ok": true }` or `{ "ok": false }`. There is no route that lists subscribers.
 
-The same process can serve the built site when `STATIC_DIR` points at `dist`. Public hosting uses Vercel: the Vite build is the site, and `api/index.mjs` runs the same Node handlers. Set `SUPABASE_DIRECT_URL` to the Supabase transaction pooler so the host can reach Postgres over IPv4. Keep `EMAIL_PROVIDER=dry_run` until SendGrid is ready. Leave checkout unpublished until an organizer enters real ticket terms.
+The same process can serve the built site when `STATIC_DIR` points at `dist`. Public hosting uses Vercel: the Vite build is the site, and `api/index.mjs` runs the same Node handlers. Set `SUPABASE_DIRECT_URL` to the Supabase transaction pooler so the host can reach Postgres over IPv4. Keep `EMAIL_PROVIDER=dry_run` until Resend is ready. Leave checkout unpublished until an organizer enters real ticket terms.
 
 - One Node process on a machine with a persistent disk. Set `HOST=0.0.0.0`, `PORT` from the platform, `DATABASE_PATH` on that disk, and `STATIC_DIR=dist` after `npm run build`.
 - Static hosting for `dist`, with that host proxying `/api` to this process. Set `ALLOWED_ORIGINS` to the public site origin. Keep the SQLite file on persistent storage. An ephemeral serverless disk will drop signups on restart.
@@ -54,17 +54,17 @@ Signing up queues one confirmation for each preference that was accepted. The sa
 
 Unsubscribe links are signed with `EMAIL_UNSUBSCRIBE_SECRET`. Each link turns off only that preference. If the variable is unset, local development stores a key at `~/.artist-summit-local/unsubscribe.key`. Set a long random secret before any public use, and keep it off the client. Rotating the secret invalidates older links.
 
-The live sender speaks the SendGrid Mail Send v3 JSON API. `EMAIL_PROVIDER` stays `dry_run` until every required setting below is present. If any are missing, the process stays on dry run and does not call SendGrid.
+The live sender speaks the Resend Emails API. `EMAIL_PROVIDER` stays `dry_run` until every required setting below is present. If any are missing, the process stays on dry run and does not call Resend.
 
-A live process still uses SendGrid sandbox mode unless `EMAIL_SANDBOX=0`. Sandbox validates the request and does not deliver mail. SendGrid returns 202 when a message is queued and 200 when sandbox mode accepts it. Any other status stays in the outbox and retries up to 3 times. Each live message is one recipient, plain text, with a `List-Unsubscribe` header for that preference.
+A live process still stays in sandbox unless `EMAIL_SANDBOX=0`. Sandbox validates the message and does not call Resend. Resend returns 200 when a message is accepted. Any other status stays in the outbox and retries up to 3 times. Each live message is one recipient, plain text, with a `List-Unsubscribe` header for that preference.
 
 | Variable | Purpose |
 | --- | --- |
 | `EMAIL_PROVIDER` | `dry_run` (default) or `live`. |
-| `EMAIL_FROM` | Sender mailbox, `address@domain` or `Name <address@domain>`. The address must be authenticated in SendGrid. |
+| `EMAIL_FROM` | Sender mailbox, `address@domain` or `Name <address@domain>`. The address must be on a verified Resend domain. |
 | `EMAIL_REPLY_TO` | Replies. Same mailbox shape as `EMAIL_FROM`. |
-| `EMAIL_API_URL` | HTTPS Mail Send endpoint. Defaults to `https://api.sendgrid.com/v3/mail/send`. |
-| `EMAIL_API_KEY` | Server-side SendGrid API key. Never prefix it with `VITE_`. |
+| `EMAIL_API_URL` | HTTPS send endpoint. Defaults to `https://api.resend.com/emails`. |
+| `EMAIL_API_KEY` | Server-side Resend API key. Never prefix it with `VITE_`. |
 | `EMAIL_SANDBOX` | Unset or any value other than `0` keeps sandbox mode on. Set `0` only when mail should actually be delivered. |
 | `PUBLIC_BASE_URL` | Public site origin used in unsubscribe links. |
 | `EMAIL_UNSUBSCRIBE_SECRET` | HMAC secret for unsubscribe links. |

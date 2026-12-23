@@ -11,7 +11,7 @@ import { qrMatrix } from "./qr.mjs";
 import {
   createLiveSender,
   createMailProvider,
-  sendGridPayload,
+  resendPayload,
   deliverOutbox,
   queueConfirmation,
   queueTicketLaunch,
@@ -319,7 +319,7 @@ test("signup queues a dry-run confirmation and unsubscribe turns off one prefere
     apiKey: "test-key",
     fetchImpl: async (url, options) => {
       calls.push({ url, authorization: options.headers.Authorization, body: JSON.parse(options.body) });
-      return { ok: true, status: 202 };
+      return { ok: true, status: 200 };
     },
   });
   const sent = await live({
@@ -329,17 +329,25 @@ test("signup queues a dry-run confirmation and unsubscribe turns off one prefere
     preference: "tickets",
     listUnsubscribe: "https://example.org/api/unsubscribe?token=abc",
   });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "https://mail.example.org/send");
-  assert.equal(calls[0].authorization, "Bearer test-key");
-  assert.equal(sent.status, 202);
-  assert.equal(calls[0].body.mail_settings.sandbox_mode.enable, true);
-  assert.equal(calls[0].body.from.email, "summit@example.org");
-  assert.equal(calls[0].body.from.name, "Artist Summit");
-  assert.equal(calls[0].body.personalizations[0].to[0].email, "sample@example.org");
-  assert.equal(calls[0].body.headers["List-Unsubscribe"], "<https://example.org/api/unsubscribe?token=abc>");
+  assert.equal(calls.length, 0);
+  assert.equal(sent.dryRun, true);
+  assert.equal(sent.sandbox, true);
+  const payload = resendPayload(
+    {
+      to: "sample@example.org",
+      subject: "Sample",
+      text: "Sample",
+      preference: "tickets",
+      listUnsubscribe: "https://example.org/api/unsubscribe?token=abc",
+    },
+    { from: "Artist Summit <summit@example.org>", replyTo: "summit@example.org" },
+  );
+  assert.equal(payload.from, "Artist Summit <summit@example.org>");
+  assert.deepEqual(payload.to, ["sample@example.org"]);
+  assert.equal(payload.reply_to, "summit@example.org");
+  assert.equal(payload.headers["List-Unsubscribe"], "<https://example.org/api/unsubscribe?token=abc>");
   assert.throws(
-    () => sendGridPayload({ to: "not-an-email", subject: "S", text: "T" }, { from: "a@example.org", replyTo: "b@example.org" }),
+    () => resendPayload({ to: "not-an-email", subject: "S", text: "T" }, { from: "a@example.org", replyTo: "b@example.org" }),
     /sender address is invalid/,
   );
   const delivered = [];
@@ -349,20 +357,41 @@ test("signup queues a dry-run confirmation and unsubscribe turns off one prefere
     apiUrl: "https://mail.example.org/send",
     apiKey: "test-key",
     sandbox: false,
-    fetchImpl: async (_url, options) => {
-      delivered.push(JSON.parse(options.body));
+    fetchImpl: async (url, options) => {
+      delivered.push({
+        url,
+        authorization: options.headers.Authorization,
+        userAgent: options.headers["User-Agent"],
+        body: JSON.parse(options.body),
+      });
       return { status: 400 };
     },
   });
   await assert.rejects(real({ to: "sample@example.org", subject: "Sample", text: "Sample" }), /sender status 400/);
-  assert.equal(delivered[0].mail_settings, undefined);
+  assert.equal(delivered[0].url, "https://mail.example.org/send");
+  assert.equal(delivered[0].authorization, "Bearer test-key");
+  assert.equal(delivered[0].userAgent, "artist-summit/1.0");
+  assert.equal(delivered[0].body.from, "summit@example.org");
+  assert.deepEqual(delivered[0].body.to, ["sample@example.org"]);
+  assert.equal(delivered[0].body.reply_to, "summit@example.org");
+  const accepted = createLiveSender({
+    from: "summit@example.org",
+    replyTo: "summit@example.org",
+    apiUrl: "https://mail.example.org/send",
+    apiKey: "test-key",
+    sandbox: false,
+    fetchImpl: async () => ({ status: 200 }),
+  });
+  const ok = await accepted({ to: "sample@example.org", subject: "Sample", text: "Sample" });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.dryRun, false);
   await assert.rejects(
     createLiveSender({
       from: "summit@example.org",
       replyTo: "summit@example.org",
       apiUrl: "http://mail.example.org/send",
       apiKey: "test-key",
-      fetchImpl: async () => ({ status: 202 }),
+      fetchImpl: async () => ({ status: 200 }),
     })({ to: "sample@example.org", subject: "Sample", text: "Sample" }),
     /sender URL must be https/,
   );
