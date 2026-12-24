@@ -13,6 +13,7 @@ import {
   createMailProvider,
   resendPayload,
   deliverOutbox,
+  queueApplicationConfirmation,
   queueConfirmation,
   queueTicketLaunch,
   queueVenueUpdate,
@@ -606,7 +607,7 @@ test("artist applications stay closed and never list emails", async () => {
     assert.equal(closed.status, 404);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM applications").get()).n, 0);
   });
-  await withServer({ applicationsOpen: true }, async ({ origin, db }) => {
+  await withServer({ applicationsOpen: true, mail: { ...mail, provider: createMailProvider({ mode: "dry_run" }) } }, async ({ origin, db }) => {
     const saved = await fetch(`${origin}/api/applications`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: origin },
@@ -628,6 +629,15 @@ test("artist applications stay closed and never list emails", async () => {
     assert.equal(row.instagram_url, "https://www.instagram.com/nightset/");
     assert.equal(row.streaming_url, "");
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM applications").get()).n, 1);
+    const notes = await db.prepare("SELECT kind, status, body FROM outbox").all();
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].kind, "application_confirmation");
+    assert.equal(notes[0].status, "dry_run");
+    assert.match(notes[0].body, /Your DJ signup is saved/);
+    assert.match(notes[0].body, /does not select you to perform/);
+    assert.equal(notes[0].body.includes("http"), false);
+    const queued = await queueApplicationConfirmation(db, { email: "apply@example.org" });
+    assert.equal(queued.duplicate, true);
     const bad = await fetch(`${origin}/api/applications`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: origin },

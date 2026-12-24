@@ -20,6 +20,7 @@ import {
   deliverOutbox,
   liveSettingsReady,
   localUnsubscribeSecret,
+  queueApplicationConfirmation,
   queueConfirmation,
   readUnsubscribe,
   senderSettings,
@@ -402,7 +403,16 @@ export function createSignupServer({
         } catch (error) {
           return reply(res, error.status === 413 ? 413 : 400);
         }
-        return reply(res, (await saveApplication(db, data)) ? 200 : 400);
+        const saved = await saveApplication(db, data);
+        if (saved && mail) {
+          try {
+            await queueApplicationConfirmation(db, data);
+            await deliverOutbox(db, mail.provider, mail);
+          } catch {
+            // The application is already stored. Delivery can be replayed from the outbox.
+          }
+        }
+        return reply(res, saved ? 200 : 400);
       }
       if (url.pathname !== "/api/signup") {
         if (serveStatic(req, res, root)) return;

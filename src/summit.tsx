@@ -475,7 +475,8 @@ export default function Summit({ link }: { link: string }) {
           applyStatus === "done" ? (
             <p role="status">
               Your artist or DJ signup is saved. This is not a booking, and it
-              does not select you to perform.
+              does not select you to perform. A confirmation email is sent to
+              the address you entered.
             </p>
           ) : (
             <form
@@ -507,7 +508,8 @@ export default function Summit({ link }: { link: string }) {
               <p>
                 Sign up as an artist or DJ for the showcase at Smith’s Olde Bar.
                 We store your stage name, email, city, Instagram, optional EPK
-                link, and consent. The signup list is not published.
+                link, and consent. The signup list is not published. A
+                confirmation email is sent after the signup is saved.
               </p>
               <label>
                 Stage name

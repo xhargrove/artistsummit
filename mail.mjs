@@ -51,6 +51,14 @@ export const samples = {
       "{{unsubscribe}}",
     ].join("\n"),
   },
+  confirmationApplication: {
+    subject: "Your Artist Summit artist or DJ signup is saved",
+    text: [
+      "Artist Summit is January 15–17, 2027 in metro Atlanta.",
+      "Your artist or DJ signup is saved. This is not a booking, and it does not select you to perform.",
+      "Artist Showcase with Coalition DJs: Smith’s Olde Bar, 1578 Piedmont Ave NE, Atlanta, GA 30324. Date and time to be announced. This showcase is separate from Sunday.",
+    ].join("\n"),
+  },
 };
 
 export function createMailProvider({ mode = "dry_run", send } = {}) {
@@ -271,6 +279,25 @@ export async function queueConfirmation(db, data, { secret, baseUrl }) {
   return queued;
 }
 
+export async function queueApplicationConfirmation(db, data) {
+  const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
+  const row = await db.prepare("SELECT email, role FROM applications WHERE email = ?").get(email);
+  if (!row) return null;
+  const roleLabel = row.role === "dj" ? "DJ" : "artist";
+  return enqueue(db, {
+    dedupeKey: `confirmation:application:${email}`,
+    email,
+    preference: "application",
+    kind: "application_confirmation",
+    subject: samples.confirmationApplication.subject,
+    body: [
+      "Artist Summit is January 15–17, 2027 in metro Atlanta.",
+      `Your ${roleLabel} signup is saved. This is not a booking, and it does not select you to perform.`,
+      "Artist Showcase with Coalition DJs: Smith’s Olde Bar, 1578 Piedmont Ave NE, Atlanta, GA 30324. Date and time to be announced. This showcase is separate from Sunday.",
+    ].join("\n"),
+  });
+}
+
 async function queueAudience(db, preference, sample, campaign, secret, baseUrl) {
   const rows = await db
     .prepare(
@@ -335,9 +362,15 @@ export async function deliverOutbox(db, provider, options = {}) {
     .prepare("SELECT * FROM outbox WHERE status = 'queued' AND attempts < ? ORDER BY id")
     .all(retryLimit);
   for (const row of rows) {
-    const person = await db.prepare("SELECT * FROM signups WHERE email = ?").get(row.email);
-    const active = person && person[row.preference] === 1 && !person[`${row.preference}_suppressed_at`];
     const now = new Date().toISOString();
+    let active = false;
+    if (row.kind === "application_confirmation") {
+      const application = await db.prepare("SELECT email FROM applications WHERE email = ?").get(row.email);
+      active = Boolean(application);
+    } else {
+      const person = await db.prepare("SELECT * FROM signups WHERE email = ?").get(row.email);
+      active = Boolean(person && person[row.preference] === 1 && !person[`${row.preference}_suppressed_at`]);
+    }
     if (!active) {
       await db.prepare("UPDATE outbox SET status = 'suppressed', attempts = attempts + 1, updated_at = ? WHERE id = ?").run(now, row.id);
       continue;
@@ -349,7 +382,7 @@ export async function deliverOutbox(db, provider, options = {}) {
         text: row.body,
         preference: row.preference,
         listUnsubscribe:
-          options.secret && options.baseUrl
+          PREFERENCES.has(row.preference) && options.secret && options.baseUrl
             ? unsubscribeUrl(options.baseUrl, options.secret, row.email, row.preference)
             : undefined,
       });
