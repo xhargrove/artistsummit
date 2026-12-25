@@ -32,6 +32,14 @@ const flyers = [
     src: "/flyers/atlanta-2027.webp",
     alt: "Artist Summit flyer for January 15–17, 2027 in Atlanta, GA",
   },
+  {
+    src: "/flyers/welcome-to-atlanta.webp",
+    alt: "Welcome to Atlanta flyer for Friday, January 15, 2027 at Josephine Lounge",
+  },
+  {
+    src: "/flyers/power-panel.webp",
+    alt: "Power Panel flyer for Saturday, January 16, 2027 at Ours Studios",
+  },
 ];
 function FlyerCarousel() {
   const [index, setIndex] = useState(0);
@@ -81,8 +89,6 @@ function FlyerCarousel() {
         <img
           src={flyer.src}
           alt={flyer.alt}
-          width="819"
-          height="1024"
           decoding="async"
         />
       </div>
