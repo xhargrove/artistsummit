@@ -20,13 +20,101 @@ const sessions = [
   ],
   [
     "Artist Showcase",
-    "See independent artists perform at Smith’s Olde Bar in conjunction with Coalition DJs. Performance opportunities and submission details will be posted here.",
+    "See independent artists perform at Smith’s Olde Bar in conjunction with Coalition DJs. Date and time will be posted here.",
   ],
   [
     "Networking",
     "Meet the producers, DJs and creatives behind Atlanta records and find collaborators for your next project.",
   ],
 ];
+const flyers = [
+  {
+    src: "/flyers/atlanta-2027.webp",
+    alt: "Artist Summit flyer for January 15–17, 2027 in Atlanta, GA",
+  },
+];
+function FlyerCarousel() {
+  const [index, setIndex] = useState(0);
+  const swipeX = useRef<number | null>(null);
+  const count = flyers.length;
+  const many = count > 1;
+  const flyer = flyers[index] ?? flyers[0];
+  function go(delta: number) {
+    if (!many) return;
+    setIndex((current) => (current + delta + count) % count);
+  }
+  if (!flyer) return null;
+  return (
+    <section
+      id="flyers"
+      className="flyer-carousel"
+      aria-roledescription="carousel"
+      aria-label="Artist Summit flyers"
+      tabIndex={many ? 0 : undefined}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          go(-1);
+        }
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          go(1);
+        }
+      }}
+    >
+      <div
+        className="flyer-stage"
+        onPointerDown={(event) => {
+          swipeX.current = event.clientX;
+        }}
+        onPointerUp={(event) => {
+          if (swipeX.current == null) return;
+          const dx = event.clientX - swipeX.current;
+          swipeX.current = null;
+          if (dx > 40) go(-1);
+          if (dx < -40) go(1);
+        }}
+        onPointerCancel={() => {
+          swipeX.current = null;
+        }}
+      >
+        <img
+          src={flyer.src}
+          alt={flyer.alt}
+          width="819"
+          height="1024"
+          decoding="async"
+        />
+      </div>
+      {many && (
+        <div className="flyer-controls">
+          <button type="button" onClick={() => go(-1)}>
+            Previous flyer
+          </button>
+          <div className="flyer-dots">
+            {flyers.map((item, i) => (
+              <button
+                key={item.src}
+                type="button"
+                aria-label={"Show flyer " + (i + 1)}
+                aria-current={i === index ? "true" : undefined}
+                onClick={() => setIndex(i)}
+              />
+            ))}
+          </div>
+          <button type="button" onClick={() => go(1)}>
+            Next flyer
+          </button>
+        </div>
+      )}
+      {many && (
+        <p className="flyer-status" aria-live="polite">
+          Flyer {index + 1} of {count}
+        </p>
+      )}
+    </section>
+  );
+}
 function Showcase({ event }: { event: ProgramEvent }) {
   const address = event.address ? fullAddress(event.address) : "";
   const directions = mapUrl(event);
@@ -256,6 +344,7 @@ export default function Summit({ link }: { link: string }) {
             <strong key={i}>✳　{title}</strong>
           ))}
         </aside>
+        <FlyerCarousel />
         <section id="about">
           <b>01 / About</b>
           <h2>Inside the summit</h2>
@@ -407,8 +496,8 @@ export default function Summit({ link }: { link: string }) {
             [
               "How can I perform?",
               applicationsOpen
-                ? "Performance slots are available for Welcome to Atlanta on Friday at Josephine Lounge. Contact DJ3 at 316-214-2436. Artists and DJs can also sign up for the showcase at Smith’s Olde Bar. A signup is not a booking."
-                : "Performance slots are available for Welcome to Atlanta on Friday at Josephine Lounge. Contact DJ3 at 316-214-2436. Showcase submissions are not open yet. Sign up for event news to hear when applications open.",
+                ? "Performance slots are available for Welcome to Atlanta on Friday at Josephine Lounge. Contact DJ3 at 316-214-2436. The artist and DJ signup on this site is for attendance at the summit."
+                : "Performance slots are available for Welcome to Atlanta on Friday at Josephine Lounge. Contact DJ3 at 316-214-2436. Artist and DJ attendance signup is not open yet. Sign up for event news to hear when it opens.",
             ],
             ...announcements
               .filter((block) => block.kind === "faq")
@@ -474,9 +563,8 @@ export default function Summit({ link }: { link: string }) {
         {perform ? (
           applyStatus === "done" ? (
             <p role="status">
-              Your artist or DJ signup is saved. This is not a booking, and it
-              does not select you to perform. A confirmation email is sent to
-              the address you entered.
+              Your artist or DJ attendance signup is saved. A confirmation email
+              is sent to the address you entered.
             </p>
           ) : (
             <form
@@ -506,10 +594,10 @@ export default function Summit({ link }: { link: string }) {
               }}
             >
               <p>
-                Sign up as an artist or DJ for the showcase at Smith’s Olde Bar.
-                We store your stage name, email, city, Instagram, optional EPK
-                link, and consent. The signup list is not published. A
-                confirmation email is sent after the signup is saved.
+                Sign up as an artist or DJ to attend the summit. We store your
+                stage name, email, city, Instagram, optional EPK link, and
+                consent. The signup list is not published. A confirmation email
+                is sent after the signup is saved.
               </p>
               <label>
                 Stage name
@@ -602,7 +690,7 @@ export default function Summit({ link }: { link: string }) {
             <p>
               {ticket
                 ? "Get an email when tickets go on sale. This does not reserve a ticket."
-                : "Sign up for emails about the schedule, speakers and showcase opportunities."}
+                : "Sign up for emails about the schedule, speakers and showcase."}
             </p>
             <p>
               We store your name, email, and the messages you request. The signup

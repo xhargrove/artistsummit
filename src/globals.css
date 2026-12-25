@@ -163,6 +163,66 @@ section {
   line-height: 1.55;
   margin: 0 0 1.1em;
 }
+.flyer-carousel {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  background: #07070c;
+}
+.flyer-carousel:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+.flyer-stage {
+  width: min(100%, 460px);
+  touch-action: pan-y;
+}
+.flyer-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(82vh, 920px);
+  object-fit: contain;
+  background: #050508;
+}
+.flyer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: min(100%, 460px);
+}
+.flyer-carousel button {
+  margin-top: 0;
+  min-height: 44px;
+  padding: 0 16px;
+  background: #111;
+  color: white;
+  border: 1px solid #fff9;
+}
+.flyer-dots {
+  display: flex;
+  gap: 8px;
+}
+.flyer-dots button {
+  width: 12px;
+  min-height: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  background: #555;
+  border-color: #555;
+}
+.flyer-dots button[aria-current="true"] {
+  background: var(--gold);
+  border-color: var(--gold);
+}
+.flyer-status {
+  margin: 0;
+  font-size: 14px;
+  color: #bbb;
+}
 #about p:last-child {
   margin-bottom: 0;
 }
@@ -307,6 +367,13 @@ input {
   }
   section {
     padding-block: 50px;
+  }
+  .flyer-stage,
+  .flyer-controls {
+    width: min(100%, 390px);
+  }
+  .flyer-controls {
+    gap: 10px;
   }
   summary {
     font-size: 18px;
@@ -581,6 +648,26 @@ summary:focus-visible,
 .admin-notes {
   margin-bottom: 16px;
   color: var(--gold);
+}
+.admin-status {
+  font-weight: bold;
+  text-transform: capitalize;
+}
+.admin-status-approved {
+  color: var(--gold);
+}
+.admin-status-declined {
+  color: #f2a0a0;
+}
+.admin-decision {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+.admin-card button:disabled {
+  opacity: 0.72;
+  cursor: default;
 }
 .admin textarea {
   display: block;

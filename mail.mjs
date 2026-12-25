@@ -55,7 +55,8 @@ export const samples = {
     subject: "Your Artist Summit artist or DJ signup is saved",
     text: [
       "Artist Summit is January 15–17, 2027 in metro Atlanta.",
-      "Your artist or DJ signup is saved. This is not a booking, and it does not select you to perform.",
+      "Your artist or DJ attendance signup is saved.",
+      "This signup is for attendance at Artist Summit.",
       "Artist Showcase with Coalition DJs: Smith’s Olde Bar, 1578 Piedmont Ave NE, Atlanta, GA 30324. Date and time to be announced. This showcase is separate from Sunday.",
     ].join("\n"),
   },
@@ -292,7 +293,8 @@ export async function queueApplicationConfirmation(db, data) {
     subject: samples.confirmationApplication.subject,
     body: [
       "Artist Summit is January 15–17, 2027 in metro Atlanta.",
-      `Your ${roleLabel} signup is saved. This is not a booking, and it does not select you to perform.`,
+      `Your ${roleLabel} attendance signup is saved.`,
+      "This signup is for attendance at Artist Summit.",
       "Artist Showcase with Coalition DJs: Smith’s Olde Bar, 1578 Piedmont Ave NE, Atlanta, GA 30324. Date and time to be announced. This showcase is separate from Sunday.",
     ].join("\n"),
   });

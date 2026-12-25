@@ -22,7 +22,7 @@ This independent development edition uses the artwork, layout, schedule and form
 - public contains the hero image, icon and Anton font.
 - `npm run dev` starts the Node signup API and Vite. Vite proxies `/api` to the API. api.mjs opens SQLite and merges preferences by email. The local file is ~/.artist-summit-local/signups.sqlite. Use synthetic test addresses only.
 - Leave VITE_TICKET_URL blank for waitlist mode. Copy .env.example to .env.local for local mail settings. The API reads `.env` and `.env.local` on startup and does not override variables already set in the environment. Never put secrets in VITE variables. A file named `env.local`, without the leading dot, is not read.
-- Checkout stays off until an approved catalog and webhook secret are set. Email stays in a local outbox until sender settings are completed. Artist and DJ applications stay closed until `APPLICATIONS_OPEN=1`. An application stores the contact email and is not a booking. There is no public list of applicants. Ticket check-in is not built. The staging checklist, owner decisions, and deploy steps are in STAGING.md. Do not publish from this rehearsal.
+- Checkout stays off until an approved catalog and webhook secret are set. Email stays in a local outbox until sender settings are completed. Artist and DJ applications stay closed until `APPLICATIONS_OPEN=1`. An artist or DJ signup stores the contact email and is for summit attendance. There is no public list of applicants. Ticket check-in is not built. The staging checklist, owner decisions, and deploy steps are in STAGING.md. Do not publish from this rehearsal.
 
 ## Signup API
 
@@ -75,7 +75,7 @@ Sample messages, with no prices or on-sale times:
 - Event-update confirmation: “You’re signed up for event updates about the schedule, speakers and showcase.”
 - Ticket alert: “You asked for an email when Artist Summit tickets go on sale. This message does not reserve a ticket.”
 - Schedule update: Friday Welcome to Atlanta at Josephine Lounge, 6 PM–2 AM ET; Saturday panels at Ours Studios, 1 PM–6 PM ET; Sunday special event, venue and time to be announced; Artist Showcase at Smith’s Olde Bar, date and time to be announced and kept separate from Sunday.
-- Artist or DJ confirmation: “Your artist or DJ signup is saved. This is not a booking, and it does not select you to perform.” The same confirmation is not sent twice for the same address.
+- Artist or DJ confirmation: “Your artist or DJ attendance signup is saved.” The same confirmation is not sent twice for the same address.
 
 ## Admin dashboard
 

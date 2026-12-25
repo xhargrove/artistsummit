@@ -22,6 +22,10 @@ function money(cents: number | null | undefined) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 }
 
+function rows(value: unknown) {
+  return Array.isArray(value) ? value : [];
+}
+
 function headers(token: string) {
   return { "Content-Type": "application/json", "X-Artist-Summit-Session": token };
 }
@@ -146,13 +150,28 @@ export default function Admin() {
   }
 
   async function post(path: string, payload: unknown) {
-    const response = await api(path, { method: "POST", body: JSON.stringify(payload) });
-    if (!response.ok) {
-      setMessage("That change was not saved.");
+    try {
+      const response = await api(path, { method: "POST", body: JSON.stringify(payload) });
+      if (!response.ok) {
+        setMessage("That change was not saved.");
+        return false;
+      }
+      await load();
+      return true;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "That change was not saved.");
       return false;
     }
-    await load();
-    return true;
+  }
+
+  async function decide(row: { email: string; stage_name: string }, status: "approved" | "declined") {
+    const ok = await post("/api/admin/artists/decision", { email: row.email, status });
+    if (!ok) return;
+    setMessage(
+      status === "approved"
+        ? `${row.stage_name} is approved for summit attendance.`
+        : `${row.stage_name} is declined for summit attendance.`,
+    );
   }
 
   if (!session) {
@@ -203,7 +222,15 @@ export default function Admin() {
         <p className="admin-brand">Artist Summit</p>
         <nav>
           {sections.map(([id, label]) => (
-            <button key={id} type="button" className={section === id ? "active" : ""} onClick={() => setSection(id)}>
+            <button
+              key={id}
+              type="button"
+              className={section === id ? "active" : ""}
+              onClick={() => {
+                setSection(id);
+                setData(null);
+              }}
+            >
               {label}
             </button>
           ))}
@@ -223,6 +250,7 @@ export default function Admin() {
             onSubmit={(event) => {
               event.preventDefault();
               setSection("contacts");
+              setData(null);
               load("contacts");
             }}
           >
@@ -292,11 +320,11 @@ export default function Admin() {
             </div>
             <section className="admin-panel">
               <h2>Signups by day</h2>
-              {(summary.signupsByDay || []).length === 0 ? (
+              {rows(summary.signupsByDay).length === 0 ? (
                 <p>No signup records in this range.</p>
               ) : (
                 <div className="admin-bars">
-                  {summary.signupsByDay.map((row: any) => (
+                  {rows(summary.signupsByDay).map((row: any) => (
                     <div key={row.date}>
                       <span>{row.date}</span>
                       <i style={{ width: `${Math.min(100, row.count * 12)}%` }} />
@@ -308,11 +336,11 @@ export default function Admin() {
             </section>
             <section className="admin-panel">
               <h2>Recent activity</h2>
-              {(summary.recentActivity || []).length === 0 ? (
+              {rows(summary.recentActivity).length === 0 ? (
                 <p>No recent records.</p>
               ) : (
                 <ul>
-                  {summary.recentActivity.map((item: any, index: number) => (
+                  {rows(summary.recentActivity).map((item: any, index: number) => (
                     <li key={`${item.kind}-${index}`}>
                       {item.label} · {item.at}
                     </li>
@@ -390,7 +418,7 @@ export default function Admin() {
                 </tr>
               </thead>
               <tbody>
-                {(data.orders || []).map((order: any) => (
+                {rows(data.orders).map((order: any) => (
                   <tr key={order.id}>
                     <td>{order.id}</td>
                     <td>{order.status}</td>
@@ -406,13 +434,13 @@ export default function Admin() {
                 ))}
               </tbody>
             </table>
-            {(data.orders || []).length === 0 && <p>No orders recorded.</p>}
+            {rows(data.orders).length === 0 && <p>No orders recorded.</p>}
             <h2>Expenses</h2>
-            {(data.expenses || []).length === 0 ? (
+            {rows(data.expenses).length === 0 ? (
               <p>No expenses recorded.</p>
             ) : (
               <ul>
-                {data.expenses.map((row: any) => (
+                {rows(data.expenses).map((row: any) => (
                   <li key={row.id}>
                     {row.incurred_on} · {row.category} · {money(row.amount_cents)}
                   </li>
@@ -438,7 +466,7 @@ export default function Admin() {
                 </tr>
               </thead>
               <tbody>
-                {(data?.contacts || []).map((row: any) => (
+                {rows(data?.contacts).map((row: any) => (
                   <tr key={row.email}>
                     <td>{row.name}</td>
                     <td>{row.email}</td>
@@ -450,7 +478,7 @@ export default function Admin() {
                 ))}
               </tbody>
             </table>
-            {(data?.contacts || []).length === 0 && <p>No contacts recorded.</p>}
+            {rows(data?.contacts).length === 0 && <p>No contacts recorded.</p>}
             <EmailPanel token={session.token} />
           </section>
         )}
@@ -461,7 +489,7 @@ export default function Admin() {
                 Download attendee CSV
               </button>
             </p>
-            {(data?.listings || []).map((listing: any) => (
+            {rows(data?.listings).map((listing: any) => (
               <p key={listing.id}>
                 {listing.title}: {listing.published ? "published" : "draft"} · {listing.ticketName || "No ticket name"} ·{" "}
                 {listing.price ? `$${listing.price}` : "No price"} · capacity {listing.capacity || "not set"}
@@ -471,11 +499,11 @@ export default function Admin() {
               Edit venue, price, and publish from <a href="/organizer">organizer ticketing</a>.
             </p>
             <h2>Orders</h2>
-            {(data?.orders || []).length === 0 ? (
+            {rows(data?.orders).length === 0 ? (
               <p>No orders recorded.</p>
             ) : (
               <ul>
-                {data.orders.map((order: any) => (
+                {rows(data?.orders).map((order: any) => (
                   <li key={order.id}>
                     {order.id} · {order.status} · {money(order.unit_amount)}
                   </li>
@@ -499,11 +527,11 @@ export default function Admin() {
               </label>
               <button>Check in</button>
             </form>
-            {(data?.admissions || []).length === 0 ? (
+            {rows(data?.admissions).length === 0 ? (
               <p>No admissions recorded.</p>
             ) : (
               <div className="admin-passes">
-                {data.admissions.map((row: any) => (
+                {rows(data?.admissions).map((row: any) => (
                   <article key={row.code} className="admin-card">
                     <p>{row.code}</p>
                     <p>
@@ -516,9 +544,9 @@ export default function Admin() {
               </div>
             )}
             <h2>Promo codes</h2>
-            {(data?.promos || []).length === 0 && <p>No promo codes recorded.</p>}
+            {rows(data?.promos).length === 0 && <p>No promo codes recorded.</p>}
             <ul>
-              {(data?.promos || []).map((row: any) => (
+              {rows(data?.promos).map((row: any) => (
                 <li key={row.code}>
                   {row.code} · {row.percent_off}% 
                 </li>
@@ -550,51 +578,31 @@ export default function Admin() {
                 Download applications CSV
               </button>
             </p>
-            {(data?.applications || []).length === 0 && <p>No artist or DJ signups recorded.</p>}
-            {(data?.applications || []).map((row: any) => (
+            {rows(data?.applications).length === 0 && <p>No artist or DJ signups recorded.</p>}
+            {rows(data?.applications).map((row: any) => (
               <article key={row.email} className="admin-card">
                 <h2>{row.stage_name}</h2>
                 <p>
-                  {row.role} · {row.city} · {row.status}
+                  {row.role} · {row.city}
                 </p>
+                <p className={`admin-status admin-status-${row.status}`}>Status: {row.status}</p>
                 <p>{row.email}</p>
-                <p>Signup is not a booking. Payment is not collected for showcase signups.</p>
-                {(data?.notes || [])
+                <p>This signup is for summit attendance.</p>
+                {rows(data?.notes)
                   .filter((note: any) => note.email === row.email)
                   .map((note: any) => (
                     <p key={note.id}>
                       Note: {note.note}
                     </p>
                   ))}
-                {(data?.slots || [])
-                  .filter((slot: any) => slot.email === row.email)
-                  .map((slot: any) => (
-                    <p key={slot.id}>Performance: {slot.slot_label}</p>
-                  ))}
-                <form
-                  onSubmit={async (event) => {
-                    event.preventDefault();
-                    const form = new FormData(event.currentTarget);
-                    await post("/api/admin/events/item", {
-                      kind: "performance",
-                      email: row.email,
-                      slotLabel: form.get("slotLabel"),
-                    });
-                    await load("artists");
-                  }}
-                >
-                  <label>
-                    Performance slot
-                    <input name="slotLabel" placeholder="Only enter a confirmed slot" required />
-                  </label>
-                  <button>Save slot</button>
-                </form>
-                <button type="button" onClick={() => post("/api/admin/artists/decision", { email: row.email, status: "approved" })}>
-                  Approve
-                </button>
-                <button type="button" onClick={() => post("/api/admin/artists/decision", { email: row.email, status: "declined" })}>
-                  Decline
-                </button>
+                <div className="admin-decision">
+                  <button type="button" disabled={row.status === "approved"} onClick={() => decide(row, "approved")}>
+                    {row.status === "approved" ? "Approved" : "Approve"}
+                  </button>
+                  <button type="button" disabled={row.status === "declined"} onClick={() => decide(row, "declined")}>
+                    {row.status === "declined" ? "Declined" : "Decline"}
+                  </button>
+                </div>
                 <form
                   onSubmit={async (event) => {
                     event.preventDefault();
@@ -614,7 +622,7 @@ export default function Admin() {
         )}
         {section === "events" && (
           <section className="admin-panel">
-            {(data?.summits || []).map((summit: any) => (
+            {rows(data?.summits).map((summit: any) => (
               <p key={summit.id}>
                 {summit.name} · {summit.city} · {summit.year} · {summit.starts_on || "start not set"} to{" "}
                 {summit.ends_on || "end not set"}
@@ -657,9 +665,9 @@ export default function Admin() {
               <button>Add summit</button>
             </form>
             <h2>Speakers</h2>
-            {(data?.speakers || []).length === 0 && <p>No speakers recorded.</p>}
+            {rows(data?.speakers).length === 0 && <p>No speakers recorded.</p>}
             <ul>
-              {(data?.speakers || []).map((row: any) => (
+              {rows(data?.speakers).map((row: any) => (
                 <li key={row.id}>
                   {row.name} · {row.session_title}
                 </li>
@@ -683,7 +691,7 @@ export default function Admin() {
               <button>Add speaker</button>
             </form>
             <h2>Staff</h2>
-            {(data?.staff || []).length === 0 && <p>No staff assignments recorded.</p>}
+            {rows(data?.staff).length === 0 && <p>No staff assignments recorded.</p>}
             <form
               onSubmit={async (event) => {
                 event.preventDefault();
@@ -696,9 +704,9 @@ export default function Admin() {
               <button>Add staff</button>
             </form>
             <h2>Vendors</h2>
-            {(data?.vendors || []).length === 0 && <p>No vendors recorded.</p>}
+            {rows(data?.vendors).length === 0 && <p>No vendors recorded.</p>}
             <ul>
-              {(data?.vendors || []).map((row: any) => (
+              {rows(data?.vendors).map((row: any) => (
                 <li key={row.id}>
                   {row.name} · {row.category} · {row.status}
                 </li>
@@ -722,7 +730,7 @@ export default function Admin() {
               <button>Add vendor</button>
             </form>
             <h2>Checklist</h2>
-            {(data?.checklist || []).length === 0 && <p>No checklist items recorded.</p>}
+            {rows(data?.checklist).length === 0 && <p>No checklist items recorded.</p>}
             <form
               onSubmit={async (event) => {
                 event.preventDefault();
@@ -738,9 +746,9 @@ export default function Admin() {
         )}
         {section === "sponsors" && (
           <section className="admin-panel">
-            {(data?.sponsors || []).length === 0 && <p>No sponsors recorded.</p>}
+            {rows(data?.sponsors).length === 0 && <p>No sponsors recorded.</p>}
             <ul>
-              {(data?.sponsors || []).map((row: any) => (
+              {rows(data?.sponsors).map((row: any) => (
                 <li key={row.id}>
                   {row.name} · {row.status} · {money(row.amount_cents)} · {row.payment_status}
                 </li>
@@ -773,18 +781,18 @@ export default function Admin() {
             </p>
             <p>{data.unavailableNote}</p>
             <h2>Pages</h2>
-            {(data.pages || []).length === 0 ? <p>No page views recorded.</p> : null}
+            {rows(data.pages).length === 0 ? <p>No page views recorded.</p> : null}
             <ul>
-              {(data.pages || []).map((row: any) => (
+              {rows(data.pages).map((row: any) => (
                 <li key={row.name}>
                   {row.name}: {row.count}
                 </li>
               ))}
             </ul>
             <h2>Referrers</h2>
-            {(data.referrers || []).length === 0 ? <p>No referrers recorded.</p> : null}
+            {rows(data.referrers).length === 0 ? <p>No referrers recorded.</p> : null}
             <ul>
-              {(data.referrers || []).map((row: any) => (
+              {rows(data.referrers).map((row: any) => (
                 <li key={row.name || "direct"}>
                   {row.name || "direct"}: {row.count}
                 </li>
@@ -792,7 +800,7 @@ export default function Admin() {
             </ul>
             <h2>Devices</h2>
             <ul>
-              {(data.devices || []).map((row: any) => (
+              {rows(data.devices).map((row: any) => (
                 <li key={row.name}>
                   {row.name}: {row.count}
                 </li>
@@ -802,9 +810,9 @@ export default function Admin() {
         )}
         {section === "content" && (
           <section className="admin-panel">
-            {(data?.blocks || []).length === 0 && <p>No content overrides recorded. The public page still uses its current copy.</p>}
+            {rows(data?.blocks).length === 0 && <p>No content overrides recorded. The public page still uses its current copy.</p>}
             <ul>
-              {(data?.blocks || []).map((row: any) => (
+              {rows(data?.blocks).map((row: any) => (
                 <li key={row.id}>
                   {row.kind}: {row.title} · {row.published ? "published" : "draft"}
                 </li>
@@ -843,9 +851,9 @@ export default function Admin() {
             ) : (
               <>
                 <h2>Accounts</h2>
-                {(data.users || []).length === 0 && <p>No named accounts yet. The organizer password can open this dashboard.</p>}
+                {rows(data.users).length === 0 && <p>No named accounts yet. The organizer password can open this dashboard.</p>}
                 <ul>
-                  {(data.users || []).map((user: any) => (
+                  {rows(data.users).map((user: any) => (
                     <li key={user.id}>
                       {user.email} · {user.role} · MFA {user.totp_enabled ? "on" : "off"}
                     </li>
@@ -904,7 +912,7 @@ export default function Admin() {
                 )}
                 <h2>Audit log</h2>
                 <ul>
-                  {(data.events || []).map((row: any) => (
+                  {rows(data.events).map((row: any) => (
                     <li key={row.id}>
                       {row.created_at} · {row.actor} · {row.action} · {row.target}
                     </li>

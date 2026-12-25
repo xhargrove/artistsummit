@@ -633,8 +633,9 @@ test("artist applications stay closed and never list emails", async () => {
     assert.equal(notes.length, 1);
     assert.equal(notes[0].kind, "application_confirmation");
     assert.equal(notes[0].status, "dry_run");
-    assert.match(notes[0].body, /Your DJ signup is saved/);
-    assert.match(notes[0].body, /does not select you to perform/);
+    assert.match(notes[0].body, /Your DJ attendance signup is saved/);
+    assert.match(notes[0].body, /attendance signup is saved/);
+    assert.match(notes[0].body, /This signup is for attendance at Artist Summit/);
     assert.equal(notes[0].body.includes("http"), false);
     const queued = await queueApplicationConfirmation(db, { email: "apply@example.org" });
     assert.equal(queued.duplicate, true);
@@ -782,6 +783,19 @@ test("admin dashboard uses stored records and stays closed without a session", a
     assert.equal(finance.summary.expensesCents, 1000);
     assert.equal(finance.summary.netProfitCents, -1000);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM page_views").get()).n, 1);
+    const now = new Date().toISOString();
+    await db.prepare(
+      `INSERT INTO applications(email,stage_name,role,city,streaming_url,epk_url,instagram_url,status,consent_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,'received',?,?)`,
+    ).run("approve@example.org", "Night Set", "dj", "Atlanta", "", null, null, now, now);
+    const decision = await fetch(`${origin}/api/admin/artists/decision`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "approve@example.org", status: "approved" }),
+    });
+    assert.equal(decision.status, 200);
+    const artists = await fetch(`${origin}/api/admin/artists`, { headers }).then((r) => r.json());
+    assert.equal(artists.applications.find((row) => row.email === "approve@example.org")?.status, "approved");
   });
 });
 
