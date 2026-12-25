@@ -576,6 +576,7 @@ summary:focus-visible,
   color: var(--gold);
 }
 .admin main {
+  min-width: 0;
   padding: 28px 4vw 64px;
 }
 .admin-top {
@@ -603,6 +604,8 @@ summary:focus-visible,
   background: #14141c;
   border: 1px solid #333;
   padding: 18px;
+  min-width: 0;
+  max-width: 100%;
 }
 .admin-cards strong {
   display: block;
@@ -621,12 +624,26 @@ summary:focus-visible,
   border-collapse: collapse;
   margin: 16px 0;
 }
+.admin-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.admin-table-wrap table {
+  margin-top: 0;
+}
 .admin th,
 .admin td {
   text-align: left;
   border-bottom: 1px solid #333;
   padding: 8px 6px;
   vertical-align: top;
+}
+.admin th {
+  white-space: nowrap;
+}
+.admin td {
+  overflow-wrap: anywhere;
 }
 .admin-bars div {
   display: grid;
@@ -679,6 +696,19 @@ summary:focus-visible,
   padding: 14px;
   color: white;
   font: 16px Arial, sans-serif;
+}
+.admin-ticket {
+  margin: 18px 0;
+}
+.admin-ticket label {
+  display: block;
+  margin-top: 12px;
+}
+.admin-ticket input,
+.admin-ticket textarea {
+  margin-bottom: 0;
+  max-width: 100%;
+  min-width: 0;
 }
 @media (max-width: 800px) {
   .admin,

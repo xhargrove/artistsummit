@@ -51,6 +51,8 @@ export default function Admin() {
   const [summit, setSummit] = useState("atlanta-2027");
   const [summits, setSummits] = useState<any[]>([]);
   const [mfaSecret, setMfaSecret] = useState("");
+  const [ticketDrafts, setTicketDrafts] = useState<any[] | null>(null);
+  const canEditTickets = session?.role !== "staff";
 
   const range = useMemo(() => {
     const params = new URLSearchParams();
@@ -97,6 +99,7 @@ export default function Admin() {
     }
     const body = await response.json();
     setData(body);
+    if (next === "tickets") setTicketDrafts(Array.isArray(body.listings) ? body.listings : []);
     const notice = await api("/api/admin/notifications").then((item) => item.json());
     setNotes(Array.isArray(notice.items) ? notice.items : []);
     const events = await api(`/api/admin/events?summit=${encodeURIComponent(summit)}`);
@@ -164,6 +167,51 @@ export default function Admin() {
     }
   }
 
+  async function put(path: string, payload: unknown) {
+    try {
+      const response = await api(path, { method: "PUT", body: JSON.stringify(payload) });
+      if (!response.ok) {
+        setMessage("That change was not saved.");
+        return false;
+      }
+      await load();
+      return true;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "That change was not saved.");
+      return false;
+    }
+  }
+
+  function updateTicket(id: string, field: string, value: string) {
+    setTicketDrafts((current) =>
+      (current || []).map((ticket) =>
+        ticket.id === id
+          ? { ...ticket, [field]: field === "capacity" ? Number(value) || 0 : value }
+          : ticket,
+      ),
+    );
+  }
+
+  async function saveTicket(ticket: any) {
+    const ok = await put(`/api/admin/tickets/${ticket.id}`, ticket);
+    if (ok) setMessage(`Saved ${ticket.title}. It stays off the public site until you publish it.`);
+  }
+
+  async function publishTicket(ticket: any, published: boolean) {
+    const saved = await put(`/api/admin/tickets/${ticket.id}`, ticket);
+    if (!saved) return;
+    const ok = await post(`/api/admin/tickets/${ticket.id}/${published ? "publish" : "unpublish"}`, {});
+    if (!ok) {
+      setMessage("Publish needs a venue, ticket name, price, capacity, and ticket info.");
+      return;
+    }
+    setMessage(
+      published
+        ? `${ticket.title} is published. Checkout stays in test mode and does not charge a card.`
+        : `${ticket.title} is no longer on sale.`,
+    );
+  }
+
   async function decide(row: { email: string; stage_name: string }, status: "approved" | "declined") {
     const ok = await post("/api/admin/artists/decision", { email: row.email, status });
     if (!ok) return;
@@ -229,6 +277,7 @@ export default function Admin() {
               onClick={() => {
                 setSection(id);
                 setData(null);
+                setTicketDrafts(null);
               }}
             >
               {label}
@@ -482,33 +531,181 @@ export default function Admin() {
             <EmailPanel token={session.token} />
           </section>
         )}
-        {section === "tickets" && (
+        {section === "tickets" && data && (
           <section className="admin-panel">
+            <p>
+              Edit each event, venue, ticket name, and price here. Leave price and capacity blank until those terms are confirmed. Nothing goes on sale until you publish it. Checkout stays in test mode and does not charge a card.
+            </p>
+            <div className="admin-cards">
+              <article>
+                <b>Paid tickets</b>
+                <strong>{data?.sales?.paidCount ?? 0}</strong>
+              </article>
+              <article>
+                <b>Ticket revenue</b>
+                <strong>{money(data?.sales?.revenueCents ?? 0)}</strong>
+              </article>
+              <article>
+                <b>Pending checkouts</b>
+                <strong>{data?.sales?.pendingCount ?? 0}</strong>
+              </article>
+              <article>
+                <b>Refunded</b>
+                <strong>{data?.sales?.refundedCount ?? 0}</strong>
+              </article>
+            </div>
             <p>
               <button type="button" onClick={() => download("/api/admin/export.csv?kind=attendees", "attendees.csv")}>
                 Download attendee CSV
               </button>
+              <button type="button" onClick={() => download("/api/admin/export.csv?kind=orders", "orders.csv")}>
+                Download orders CSV
+              </button>
             </p>
-            {rows(data?.listings).map((listing: any) => (
-              <p key={listing.id}>
-                {listing.title}: {listing.published ? "published" : "draft"} · {listing.ticketName || "No ticket name"} ·{" "}
-                {listing.price ? `$${listing.price}` : "No price"} · capacity {listing.capacity || "not set"}
-              </p>
-            ))}
-            <p>
-              Edit venue, price, and publish from <a href="/organizer">organizer ticketing</a>.
-            </p>
+            {rows(ticketDrafts).map((ticket: any) => {
+              const sales = rows(data?.sales?.byListing).find((row: any) => row.id === ticket.id) || {};
+              return (
+                <form
+                  key={ticket.id}
+                  className="admin-card admin-ticket"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    saveTicket(ticket);
+                  }}
+                >
+                  <h2>{ticket.title}</h2>
+                  <p className={`admin-status ${ticket.published ? "admin-status-approved" : ""}`}>
+                    {ticket.published ? "Published" : "Draft"}
+                  </p>
+                  <p>
+                    Sold {sales.sold || 0}
+                    {ticket.capacity ? ` of ${ticket.capacity}` : ""}
+                    {sales.remaining != null ? ` · ${sales.remaining} left` : ""}
+                    {` · ${money(sales.revenueCents || 0)}`}
+                    {sales.pending ? ` · ${sales.pending} pending` : ""}
+                    {sales.refunded ? ` · ${sales.refunded} refunded` : ""}
+                  </p>
+                  <label>
+                    Event name
+                    <input
+                      value={ticket.title}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "title", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Venue
+                    <input
+                      value={ticket.venueName}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "venueName", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Venue address
+                    <input
+                      value={ticket.venueAddress}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "venueAddress", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Date
+                    <input
+                      value={ticket.eventDate}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "eventDate", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Time
+                    <input
+                      value={ticket.eventTime}
+                      disabled={!canEditTickets}
+                      placeholder="Leave blank until the time is confirmed"
+                      onChange={(event) => updateTicket(ticket.id, "eventTime", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Ticket name
+                    <input
+                      value={ticket.ticketName}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "ticketName", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Price in USD
+                    <input
+                      inputMode="decimal"
+                      value={ticket.price}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "price", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Capacity
+                    <input
+                      inputMode="numeric"
+                      value={ticket.capacity || ""}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "capacity", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Ticket info
+                    <textarea
+                      value={ticket.info}
+                      maxLength={500}
+                      disabled={!canEditTickets}
+                      onChange={(event) => updateTicket(ticket.id, "info", event.target.value)}
+                    />
+                  </label>
+                  {canEditTickets && (
+                    <div className="admin-decision">
+                      <button>Save draft</button>
+                      {ticket.published ? (
+                        <button type="button" onClick={() => publishTicket(ticket, false)}>
+                          Unpublish
+                        </button>
+                      ) : (
+                        <button type="button" onClick={() => publishTicket(ticket, true)}>
+                          Publish
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </form>
+              );
+            })}
             <h2>Orders</h2>
             {rows(data?.orders).length === 0 ? (
               <p>No orders recorded.</p>
             ) : (
-              <ul>
-                {rows(data?.orders).map((order: any) => (
-                  <li key={order.id}>
-                    {order.id} · {order.status} · {money(order.unit_amount)}
-                  </li>
-                ))}
-              </ul>
+              <div className="admin-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Order</th>
+                      <th>Event</th>
+                      <th>Status</th>
+                      <th>Amount</th>
+                      <th>Created</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows(data?.orders).map((order: any) => (
+                      <tr key={order.id}>
+                        <td>{order.id}</td>
+                        <td>{order.pass_id}</td>
+                        <td>{order.status}</td>
+                        <td>{money(order.unit_amount)}</td>
+                        <td>{order.created_at}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             <h2>Check-in</h2>
             <p>

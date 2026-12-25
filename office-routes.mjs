@@ -57,6 +57,33 @@ function need(actor, perm) {
   return actor && can(actor.role, perm);
 }
 
+function paidCents(order) {
+  return Math.max(0, (order.unit_amount || 0) - (order.discount_cents || 0));
+}
+
+function ticketSales(listings, orders) {
+  const paid = orders.filter((row) => row.status === "paid");
+  return {
+    paidCount: paid.length,
+    pendingCount: orders.filter((row) => row.status === "pending").length,
+    refundedCount: orders.filter((row) => row.status === "refunded").length,
+    revenueCents: paid.reduce((sum, row) => sum + paidCents(row), 0),
+    byListing: listings.map((listing) => {
+      const listingOrders = orders.filter((row) => row.pass_id === listing.id);
+      const listingPaid = listingOrders.filter((row) => row.status === "paid");
+      const sold = listingPaid.length;
+      return {
+        id: listing.id,
+        sold,
+        pending: listingOrders.filter((row) => row.status === "pending").length,
+        refunded: listingOrders.filter((row) => row.status === "refunded").length,
+        remaining: listing.capacity > 0 ? Math.max(0, listing.capacity - sold) : null,
+        revenueCents: listingPaid.reduce((sum, row) => sum + paidCents(row), 0),
+      };
+    }),
+  };
+}
+
 export async function handlePublicOffice(req, res, url, db, { originAllowed, origins, readBody, allow, clientIp, trustProxy }) {
   if (url.pathname === "/api/visit" && req.method === "POST") {
     if (!originAllowed(req, origins) || !req.headers["content-type"]?.startsWith("application/json")) {
@@ -225,7 +252,16 @@ export async function handleAdmin(req, res, url, db, ctx) {
     }));
     const promos = await db.prepare("SELECT * FROM promo_codes WHERE summit_id = ?").all(summitId);
     const checkedIn = admissions.filter((row) => row.checked_in_at).length;
-    json(res, 200, { ok: true, listings, orders, admissions, promos, checkedIn, activePasses: admissions.filter((row) => row.status === "active").length });
+    json(res, 200, {
+      ok: true,
+      listings,
+      orders,
+      admissions,
+      promos,
+      sales: ticketSales(listings, orders),
+      checkedIn,
+      activePasses: admissions.filter((row) => row.status === "active").length,
+    });
     return true;
   }
 

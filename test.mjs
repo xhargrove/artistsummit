@@ -796,6 +796,44 @@ test("admin dashboard uses stored records and stays closed without a session", a
     assert.equal(decision.status, 200);
     const artists = await fetch(`${origin}/api/admin/artists`, { headers }).then((r) => r.json());
     assert.equal(artists.applications.find((row) => row.email === "approve@example.org")?.status, "approved");
+    const tickets = await fetch(`${origin}/api/admin/tickets`, { headers }).then((r) => r.json());
+    assert.equal(tickets.listings.length, 4);
+    assert.equal(tickets.sales.paidCount, 0);
+    const saved = await fetch(`${origin}/api/admin/tickets/saturday-panels`, {
+      method: "PUT",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Panels at Ours Studios",
+        venueName: "Ours Studios",
+        venueAddress: "5311 Dividend Dr, Decatur, GA 30035",
+        eventDate: "2027-01-16",
+        eventTime: "1 PM–6 PM ET",
+        ticketName: "Saturday admission",
+        price: "15.00",
+        capacity: 3,
+        info: "Test listing for admin ticketing.",
+      }),
+    });
+    assert.equal(saved.status, 200);
+    const published = await fetch(`${origin}/api/admin/tickets/saturday-panels/publish`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(published.status, 200);
+    await db.prepare(
+      "INSERT INTO orders(id, pass_id, currency, unit_amount, status) VALUES(?, ?, ?, ?, 'paid')",
+    ).run("ord_bbbbbbbbbbbbbbbbbbbbbbbb", "saturday-panels", "usd", 1500);
+    const after = await fetch(`${origin}/api/admin/tickets`, { headers }).then((r) => r.json());
+    assert.equal(after.sales.paidCount, 1);
+    assert.equal(after.sales.revenueCents, 1500);
+    assert.equal(after.sales.byListing.find((row) => row.id === "saturday-panels")?.sold, 1);
+    const unpublished = await fetch(`${origin}/api/admin/tickets/saturday-panels/unpublish`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(unpublished.status, 200);
   });
 });
 
