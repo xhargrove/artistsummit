@@ -629,14 +629,17 @@ test("artist applications stay closed and never list emails", async () => {
     assert.equal(row.instagram_url, "https://www.instagram.com/nightset/");
     assert.equal(row.streaming_url, "");
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM applications").get()).n, 1);
-    const notes = await db.prepare("SELECT kind, status, body FROM outbox").all();
+    const notes = await db.prepare("SELECT kind, status, subject, body FROM outbox").all();
     assert.equal(notes.length, 1);
     assert.equal(notes[0].kind, "application_confirmation");
     assert.equal(notes[0].status, "dry_run");
-    assert.match(notes[0].body, /Your DJ attendance signup is saved/);
-    assert.match(notes[0].body, /attendance signup is saved/);
-    assert.match(notes[0].body, /This signup is for attendance at Artist Summit/);
-    assert.equal(notes[0].body.includes("http"), false);
+    assert.equal(notes[0].subject, "Welcome to the Artist Summit 2027");
+    assert.match(notes[0].body, /WELCOME TO THE ARTIST SUMMIT 2027/);
+    assert.match(notes[0].body, /Your attendance registration has been successfully received/);
+    assert.match(notes[0].body, /does not automatically guarantee a showcase performance slot/);
+    assert.match(notes[0].body, /Smith’s Olde Bar/);
+    assert.match(notes[0].body, /admin@artistsummitatl.com/);
+    assert.equal(notes[0].body.includes("price"), false);
     const queued = await queueApplicationConfirmation(db, { email: "apply@example.org" });
     assert.equal(queued.duplicate, true);
     const bad = await fetch(`${origin}/api/applications`, {
